@@ -110,12 +110,17 @@ export async function syncSource(id: string): Promise<ConfigSource> {
 
   const next: ConfigSource = { ...source }
   try {
+    if (source.kind === 'file') {
+      const { refreshPresetFile } = await import('./presets')
+      const presetName = refreshPresetFile(source.url)
+      if (presetName) next.name = presetName
+    }
     const parsed = await loadConfigSource(source, settings.timeout)
     parsedCache.set(source.id, parsed)
     next.raw = parsed.raw
     next.lastSync = Date.now()
     next.error = undefined
-    next.name = source.name || parsed.name
+    next.name = next.name || parsed.name
     next.notice = parsed.notice
     next.siteCount = parsed.sites.length
     next.liveCount = parsed.lives.length

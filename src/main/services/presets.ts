@@ -33,9 +33,9 @@ export interface SourcePreset {
 
 const NETDISK_4K_TEMPLATE: SourcePreset = {
   id: 'netdisk-4k',
-  name: '4K 网盘蜘蛛源模板（玩偶 / 木偶 / 蜡笔 / 至臻 / 多多 / 二小）',
+  name: '4K 网盘蜘蛛源模板（玩偶 / 木偶 / 多多 / 花卷 / 虎斑 / 傻样 / 八零）',
   desc: '原生 TypeScript 蜘蛛模板，支持多备用域名自动故障切换与夸克/UC/阿里/百度网盘 4K 原画及转码播放。使用前请在「网盘账号」页扫码登录对应网盘。',
-  siteCount: 6,
+  siteCount: 7,
   liveCount: 0,
   config: {
     format: 'tvbox-desktop/1',
@@ -53,9 +53,9 @@ const NETDISK_4K_TEMPLATE: SourcePreset = {
         ext: {
           template: 'wogg',
           site: [
-            'https://wogg.xxooo.cf',
-            'https://wogg.888484.xyz',
-            'https://www.wogg.net'
+            'https://www.wogg.live',
+            'https://woggpan.888484.xyz',
+            'https://wogg.xxooo.cf'
           ]
         }
       },
@@ -70,40 +70,10 @@ const NETDISK_4K_TEMPLATE: SourcePreset = {
         ext: {
           template: 'fishcloud',
           site: [
-            'https://123.666291.xyz',
-            'https://muouso.fun'
-          ]
-        }
-      },
-      {
-        key: 'labi_4k',
-        name: '蜡笔 4K',
-        type: 'netdisk_spider',
-        api: 'csp_Labi',
-        searchable: 1,
-        quickSearch: 1,
-        filterable: 1,
-        ext: {
-          template: 'fishcloud',
-          site: [
-            'https://duopan.fun',
-            'https://feimao666.fun'
-          ]
-        }
-      },
-      {
-        key: 'zhizhen_4k',
-        name: '至臻 4K',
-        type: 'netdisk_spider',
-        api: 'csp_Zhizhen',
-        searchable: 1,
-        quickSearch: 1,
-        filterable: 1,
-        ext: {
-          template: 'fishcloud',
-          site: [
-            'https://mihdr.top',
-            'https://www.mihdr.top'
+            'https://www.muoua.top',
+            'https://333.333291.xyz',
+            'https://666.666291.xyz',
+            'https://123.666291.xyz'
           ]
         }
       },
@@ -119,23 +89,73 @@ const NETDISK_4K_TEMPLATE: SourcePreset = {
           template: 'fishcloud',
           site: [
             'https://tv.yydsys.top',
+            'https://tv.214521.xyz',
             'https://tv.yydsys.cc'
           ]
         }
       },
       {
-        key: 'erxiao_4k',
-        name: '二小 4K',
+        key: 'huajuan_4k',
+        name: '花卷 4K',
         type: 'netdisk_spider',
-        api: 'csp_Erxiao',
+        api: 'csp_Huajuan',
         searchable: 1,
         quickSearch: 1,
         filterable: 1,
         ext: {
           template: 'fishcloud',
           site: [
-            'https://erxiaofn.click',
-            'https://erxiaofn.site'
+            'https://www.hjzhencai.top',
+            'https://www.huanjuanwp.shop'
+          ]
+        }
+      },
+      {
+        key: 'huban_4k',
+        name: '虎斑 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Huban',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'http://xhban.xyz',
+            'http://38.76.197.172:16969'
+          ]
+        }
+      },
+      {
+        key: 'shayang_4k',
+        name: '傻样 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Shayang',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'http://xsayang.fun',
+            'http://38.76.197.172:12521'
+          ]
+        }
+      },
+      {
+        key: 'baling_4k',
+        name: '八零 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Baling',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://woog.430520.xyz',
+            'https://woog.nxog.eu.org',
+            'https://ogkk.nxog.eu.org'
           ]
         }
       }
@@ -146,7 +166,7 @@ const NETDISK_4K_TEMPLATE: SourcePreset = {
         sections: [
           { title: '玩偶 4K · 推荐更新', site: 'wogg_4k' },
           { title: '木偶 4K · 推荐更新', site: 'muou_4k' },
-          { title: '至臻 4K · 推荐更新', site: 'zhizhen_4k' }
+          { title: '多多 4K · 推荐更新', site: 'duoduo_4k' }
         ]
       }
     }
@@ -179,5 +199,16 @@ export async function addPreset(id: string): Promise<ConfigSource> {
   const already = existing.find((s) => s.url === file)
   if (already) throw new Error('这个订阅模板已经添加过了')
   return addSource({ name: preset.name, url: file, kind: 'file' })
+}
+
+/** 同步本地内置预设文件时，用最新内置模板覆盖磁盘文件，避免版本升级后旧预设滞留 */
+export function refreshPresetFile(url: string): string | null {
+  const dir = join(app.getPath('userData'), 'presets')
+  const norm = url.toLowerCase()
+  const preset = SOURCE_PRESETS.find((p) => join(dir, `${p.id}.json`).toLowerCase() === norm)
+  if (!preset) return null
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${preset.id}.json`), JSON.stringify(preset.config, null, 2), 'utf8')
+  return preset.name
 }
 

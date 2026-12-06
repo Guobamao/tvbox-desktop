@@ -56,6 +56,9 @@ const CSP_TEMPLATE_MAP: Record<string, string> = {
   csp_duoduo: 'fishcloud',
   csp_erxiao: 'fishcloud',
   csp_huban: 'fishcloud',
+  csp_huajuan: 'fishcloud',
+  csp_shayang: 'fishcloud',
+  csp_baling: 'fishcloud',
   csp_ouge: 'fishcloud',
   csp_xiaomi: 'fishcloud'
 }
