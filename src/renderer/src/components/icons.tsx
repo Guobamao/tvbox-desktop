@@ -34,6 +34,8 @@ export type IconName =
   | 'monitor'
   | 'grid'
   | 'sparkle'
+  | 'cloud'
+  | 'qrcode'
 
 const PATHS: Record<IconName, JSX.Element> = {
   home: (
@@ -171,6 +173,17 @@ const PATHS: Record<IconName, JSX.Element> = {
     <>
       <path d="M11 3.2 12.8 8.7 18.3 10.5 12.8 12.3 11 17.8 9.2 12.3 3.7 10.5 9.2 8.7z" />
       <path d="M17.6 14.6 18.5 17.2 21.1 18.1 18.5 19 17.6 21.6 16.7 19 14.1 18.1 16.7 17.2z" />
+    </>
+  ),
+  cloud: (
+    <path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.3 4 4 0 0 0 6.5 19z" />
+  ),
+  qrcode: (
+    <>
+      <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1" />
+      <rect x="14" y="3.5" width="6.5" height="6.5" rx="1" />
+      <rect x="3.5" y="14" width="6.5" height="6.5" rx="1" />
+      <path d="M14 14h2.5v2.5H14zM18 14h2.5v2.5H18zM14 18h2.5v2.5H14zM18 18h2.5v2.5H18z" />
     </>
   )
 }

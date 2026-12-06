@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { sortLinesByQuality } from '@/utils/media'
 import type {
   AppInfo,
   AppSettings,
@@ -10,6 +11,7 @@ import type {
   HistoryItem,
   HomeSection,
   LiveResult,
+  NetdiskAccountStatus,
   Site,
   SiteSearchResult,
   SourcePresetInfo,
@@ -388,7 +390,11 @@ interface AppState {
   /** 这一轮启动有没有拉过首页内容位（Home.tsx 用它决定要不要自动触发） */
   homeLoaded: boolean
 
+  /** 网盘账号状态（脱敏） */
+  netdiskAccounts: NetdiskAccountStatus[]
+
   init: () => Promise<void>
+  refreshNetdisk: () => Promise<void>
   refreshSources: () => Promise<void>
   refreshSites: () => Promise<void>
   refreshAll: () => Promise<void>
@@ -449,14 +455,17 @@ export const useApp = create<AppState>((set, get) => ({
   homeLoading: false,
   homeLoaded: false,
 
+  netdiskAccounts: [],
+
   async init() {
-    const [info, settings, sources, sites, presets, library] = await Promise.all([
+    const [info, settings, sources, sites, presets, library, netdiskAccounts] = await Promise.all([
       window.api.info(),
       window.api.settings.get(),
       window.api.sources.list(),
       window.api.sites.list(),
       window.api.sources.presets(),
-      window.api.library.get()
+      window.api.library.get(),
+      window.api.netdisk.list()
     ])
     set({
       info,
@@ -466,9 +475,14 @@ export const useApp = create<AppState>((set, get) => ({
       presets,
       favorites: library.favorites,
       history: library.history,
+      netdiskAccounts,
       ready: true
     })
     applyTheme(settings)
+  },
+
+  async refreshNetdisk() {
+    set({ netdiskAccounts: await window.api.netdisk.list() })
   },
 
   async refreshSources() {
@@ -617,7 +631,8 @@ export const useApp = create<AppState>((set, get) => ({
     const key = detailKey(siteKey, vodId)
     const cached = get().details[key]
     if (cached) return cached
-    const detail = await window.api.detail.get(siteKey, vodId)
+    const raw = await window.api.detail.get(siteKey, vodId)
+    const detail = { ...raw, lines: sortLinesByQuality(raw.lines) }
     set((s) => ({ details: { ...s.details, [key]: detail } }))
     return detail
   },

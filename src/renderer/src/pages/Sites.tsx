@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { Icon } from '@/components/icons'
 import { useApp } from '@/store/useApp'
 
-const TYPE_ORDER: SiteType[] = [3, 4, 1, 0, 2]
+const TYPE_ORDER: SiteType[] = ['netdisk_spider', 'js_spider', 't4', 3, 4, 1, 0, 2]
 
 export function Sites(): JSX.Element {
   const sites = useApp((s) => s.sites)
@@ -202,6 +202,11 @@ export function Sites(): JSX.Element {
                     <span style={{ margin: '0 8px' }}>·</span>
                     {site.unsupported ? (
                       <span style={{ color: 'var(--warn)' }}>{site.unsupported}</span>
+                    ) : site.sites?.length ? (
+                      <span className="mono">
+                        {site.activeSite || site.sites[0]}
+                        {site.sites.length > 1 ? `（+${site.sites.length - 1} 备用域名）` : ''}
+                      </span>
                     ) : (
                       <span className="mono">{site.api || '未配置接口'}</span>
                     )}

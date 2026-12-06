@@ -4,6 +4,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
 import { detailKey, findSourceGroup, libraryKey, toFavoriteInput, useApp } from '@/store/useApp'
+import { formatBytes } from '@/utils/format'
 import { pickPlayableLine } from '@/utils/media'
 
 /** 从列表页/收藏/历史里先凑出来的一份「已知信息」，用来把详情页的头几秒填满 */
@@ -285,9 +286,29 @@ export function Detail(): JSX.Element {
             </div>
           ) : (
             <div className="banner banner-warn" style={{ marginTop: 8 }}>
-              这个站点没有返回可播放的剧集地址，换一个来源试试。
+              这个站点没有返回可播放的剧集地址，{detail.netdiskNotices?.length ? '请检查下方网盘提示或' : ''}换一个来源试试。
             </div>
           )}
+
+          {detail.netdiskNotices?.length ? (
+            <div className="banner banner-info" style={{ marginTop: 8 }}>
+              <div>
+                {detail.netdiskNotices.map((n, idx) => (
+                  <div key={`${n.provider}-${idx}`}>
+                    {n.message}
+                    {(n.reason === 'unauthenticated' || n.reason === 'expired') && (
+                      <>
+                        {' · '}
+                        <Link to="/netdisk" style={{ fontWeight: 600 }}>
+                          前往网盘账号登录 →
+                        </Link>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {sources.length > 1 ? (
             <div className="detail-alts">
@@ -381,13 +402,13 @@ export function Detail(): JSX.Element {
             </div>
           ) : null}
 
-          <div className="episode-grid">
+          <div className={`episode-grid ${episodes.some((e) => e.name.length > 18) ? 'episode-grid-wide' : ''}`}>
             {episodes.map((ep) => (
               <Link
                 key={`${ep.index}-${ep.url}`}
                 className="episode"
                 to={`/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/${ep.index}`}
-                title={ep.name}
+                title={ep.size ? `${ep.name} · ${formatBytes(ep.size)}` : ep.name}
               >
                 {ep.name}
               </Link>

@@ -265,23 +265,35 @@ export function Settings(): JSX.Element {
         <section className="section">
           <div className="section-head">
             <div className="section-title">配置格式</div>
-            <div className="section-more">完整规范见项目根目录「功能框架.txt」第 5 章</div>
+            <div className="section-more hstack" style={{ gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  const res = await window.api.spider.reloadJs()
+                  notify(`已重载外置 JS 规则（${res.loaded.length} 个文件）`, 'success')
+                }}
+              >
+                <Icon name="refresh" size={13} /> 重载 JS 规则
+              </button>
+              <NavLink to="/netdisk">前往网盘账号 →</NavLink>
+            </div>
           </div>
           <div className="panel">
             <div className="code-block">{JSON_SAMPLE}</div>
             <div className="fs-12 text-3" style={{ marginTop: 10, lineHeight: 1.8 }}>
               <div>
-                · <b>A 方言</b>：与安卓版 TVBox 相同的 <span className="mono">sites / lives / parses</span> 结构，
-                可直接导入现成订阅。
+                · <b>网盘蜘蛛源（推荐）</b>：支持 <span className="mono">"type": "netdisk_spider"</span> 或
+                兼容 TVBox 的 <span className="mono">type: 3 + api: "csp_Wogg" / "csp_Muou"</span>，
+                在 <span className="mono">ext.site</span> 中填多个备用域名自动故障切换。
               </div>
               <div>
-                · <b>B 方言</b>：加上 <span className="mono">"format": "tvbox-desktop/1"</span>，
-                站点可以只写 <span className="mono">"type": "cms"</span> 或 <span className="mono">"html"</span>，
-                其余字段自动归一化。
+                · <b>外置 JS 热更新</b>：在数据目录 <span className="mono">data/spiders/</span> 放入{' '}
+                <span className="mono">*.js</span> 规则文件即可热加载，无需重启。
               </div>
               <div>
-                · 桌面端无法运行 Java jar / dex 形式的 spider，
-                <span className="mono">type=0</span> 的站点会被标记「需 Spider」并跳过。
+                · 桌面端不依赖 Android 模拟器或闭源 <span className="mono">.jar/.so</span>，未适配的{' '}
+                <span className="mono">csp_*</span> 会标为「需 Spider」并跳过。
               </div>
             </div>
           </div>
@@ -329,16 +341,27 @@ export function Settings(): JSX.Element {
 
 const JSON_SAMPLE = `{
   "format": "tvbox-desktop/1",
-  "name": "我的配置",
+  "name": "我的 4K 网盘配置",
   "sites": [
-    { "key": "demo", "name": "示例站", "type": "cms",
-      "api": "https://demo.example.com/api.php/provide/vod" },
-    { "key": "html", "name": "网页站", "type": "html",
-      "api": "https://demo.example.com/search?wd={wd}",
-      "rules": { "list": ".result li", "name": "a", "link": "a" } }
+    {
+      "key": "wogg_4k",
+      "name": "玩偶 4K",
+      "type": "netdisk_spider",
+      "api": "csp_Wogg",
+      "ext": {
+        "template": "wogg",
+        "site": ["https://wogg.xxooo.cf", "https://wogg.888484.xyz"]
+      }
+    },
+    {
+      "key": "muou_4k",
+      "name": "木偶 4K",
+      "type": 3,
+      "api": "csp_Muou",
+      "ext": { "site": ["https://123.666291.xyz"] }
+    }
   ],
-  "lives": [ { "name": "默认直播", "type": 0, "url": "https://example.com/live.txt" } ],
-  "parses": [ { "name": "解析线路", "type": 1, "url": "https://example.com/jx?url=" } ]
+  "lives": []
 }`
 
 interface GeneralProps {

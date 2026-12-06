@@ -42,13 +42,14 @@ export function Home(): JSX.Element {
       <div className="hero">
         <h1 className="hero-title">TVBox Desktop</h1>
         <p className="hero-sub">
-          纯白极简的 Windows 影视聚合客户端 · 配置订阅 · 分类浏览 · 多线路选集播放 · 电视直播。
-          当前 <b>M1 到 M4 都已完成</b>：配置源与影视源管理、聚合搜索与分类浏览、详情选集、
-          内嵌播放器与一键转外部播放器（会自动检测本机装了哪个）、m3u/txt 直播、收藏与观看历史、
-          网页线路自动换出真播放地址，以及下面这几行「最近更新」内容位都能用了。
+          纯白极简的 Windows 4K 影视聚合客户端 · 原生网盘蜘蛛引擎 · 夸克 / UC / 阿里 / 百度网盘扫码直连 ·
+          多备用域名故障切换 · 按需单集转存防爆盘 · 内嵌转码流与外部播放器 4K 原画硬解。
         </p>
         <div className="hero-actions">
-          <NavLink to="/settings" className="btn btn-primary">
+          <NavLink to="/netdisk" className="btn btn-primary">
+            网盘账号
+          </NavLink>
+          <NavLink to="/settings" className="btn">
             管理配置源
           </NavLink>
           <NavLink to="/sites" className="btn">
@@ -240,11 +241,11 @@ export function Home(): JSX.Element {
           </div>
         </div>
         <div className="stat-grid">
-          {([3, 1, 4, 0, 2] as const).map((type) => {
+          {(['netdisk_spider', 'js_spider', 't4', 3, 1, 4, 0, 2] as const).map((type) => {
             const group = sites.filter((s) => s.type === type)
             if (!group.length) return null
             return (
-              <div className="stat" key={type}>
+              <div className="stat" key={String(type)}>
                 <div className="stat-label">{SITE_TYPE_LABEL[type]}</div>
                 <div className="stat-value">
                   {group.length}

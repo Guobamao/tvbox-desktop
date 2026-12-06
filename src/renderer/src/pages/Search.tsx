@@ -106,7 +106,16 @@ export function Search(): JSX.Element {
     }
   }, [merged, orderKey, browse.page])
 
-  const visible = siteFilter ? merged.filter((v) => v.allSiteKeys.includes(siteFilter)) : merged
+  const visible = useMemo(() => {
+    if (!siteFilter) return merged
+    return merged.flatMap((v) => {
+      if (!v.allSiteKeys.includes(siteFilter)) return []
+      const picked =
+        v.siteKey === siteFilter ? v : v.alternatives.find((a) => a.siteKey === siteFilter)
+      if (!picked) return []
+      return [{ ...picked, vod_pic: picked.vod_pic || v.vod_pic, allSiteKeys: [picked.siteKey], alternatives: [] }]
+    })
+  }, [merged, siteFilter])
 
   const okSites = source.filter((r) => r.ok)
   const failedSites = source.filter((r) => !r.ok)
@@ -195,7 +204,7 @@ export function Search(): JSX.Element {
         <EmptyState
           icon={<Icon name="screen-off" size={26} />}
           title="没有可用的影视源"
-          desc="先到「影视源」页启用几个苹果CMS或网页规则类型的站点。需要 Spider 的站点在桌面端无法运行，会自动跳过。"
+          desc="先到「设置」导入 4K 网盘蜘蛛模板或配置源，再到「影视源」页启用对应站点。未适配的 Java Spider 会自动跳过。"
           actions={
             <Link className="btn btn-primary" to="/sites">
               前往影视源
@@ -397,7 +406,7 @@ function CategoryBar({
     return (
       <div className="cat-bar">
         <span className="text-3 fs-13">
-          没有读到分类目录。只有苹果CMS类型的站点支持分类浏览，可以先到「影视源」页测试一下站点。
+          没有读到分类目录。仅网盘蜘蛛、T4 与苹果CMS站点支持分类浏览，可以先到「影视源」页测试站点。
         </span>
       </div>
     )

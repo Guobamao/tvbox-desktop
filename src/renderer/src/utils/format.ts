@@ -31,3 +31,15 @@ export function ellipsis(text: string, head = 42, tail = 18): string {
   if (text.length <= head + tail + 3) return text
   return `${text.slice(0, head)}…${text.slice(-tail)}`
 }
+
+export function formatBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let val = bytes
+  let idx = 0
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024
+    idx++
+  }
+  return `${val >= 10 || idx < 2 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`
+}

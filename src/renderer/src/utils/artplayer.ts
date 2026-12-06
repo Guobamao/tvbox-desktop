@@ -1,5 +1,6 @@
 import Artplayer from 'artplayer'
 import Hls from 'hls.js'
+import type { SubtitleTrack } from '@shared/types'
 import { isHls } from '@/utils/media'
 
 /**
@@ -18,6 +19,9 @@ function makeM3u8Loader(referer?: string) {
     if (Hls.isSupported()) {
       const hls = new Hls({
         maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+        capLevelToPlayerSize: false,
         manifestLoadingTimeOut: 15000,
         // 默认 abrEwmaDefaultEstimate 是 500kbps：多档直播会先从最低档起播，
         // 糊着放好几秒才慢慢往上爬。实测公开 IPTV 的 master 播放列表里
@@ -92,19 +96,31 @@ export interface ArtOptions {
   poster?: string
   /** 直播源通常没有时长/倍速的意义 */
   live?: boolean
+  /** 外挂字幕列表（由主进程本地代理提供，避免 Cookie/CORS 问题） */
+  subtitles?: SubtitleTrack[]
+  /** 探测到 MKV/HEVC 有声黑屏（videoWidth === 0）时回调 */
+  onVideoNoFrame?: () => void
 }
 
 export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   const hls = isHls(opts.url)
-  return new Artplayer({
+  const firstSub = opts.subtitles?.[0]
+  const art = new Artplayer({
     container: el,
     url: opts.url,
-    // type / customType / poster 都只在有值时才传。
-    // Artplayer 的 option 校验器（artplayer.mjs 的 scheme 表）要求这几项必须是字符串，
-    // 显式传 undefined 会直接抛 `'option.type' require 'string' type, but got 'undefined'`
-    // 或 `'option.poster' ...`，而 React 没有错误边界时会把整棵组件树卸载 —— 整页白屏。
+    // type / customType / poster / subtitle 都只在有值时才传，避免 Artplayer 校验抛错。
     ...(opts.poster ? { poster: opts.poster } : {}),
     ...(hls ? { type: 'm3u8' as const, customType: { m3u8: makeM3u8Loader(opts.referer) } } : {}),
+    ...(firstSub
+      ? {
+          subtitle: {
+            url: firstSub.url,
+            type: firstSub.format || 'srt',
+            encoding: 'utf-8',
+            escape: false
+          }
+        }
+      : {}),
     autoplay: true,
     volume: 0.8,
     pip: true,
@@ -120,4 +136,12 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     lang: 'zh-CN',
     moreVideoAttr: opts.referer ? { crossOrigin: 'anonymous' } : {}
   })
+  if (opts.onVideoNoFrame) {
+    art.on('video:loadedmetadata', () => {
+      if (art.video && art.video.videoWidth === 0) {
+        opts.onVideoNoFrame?.()
+      }
+    })
+  }
+  return art
 }

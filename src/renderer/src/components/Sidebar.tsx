@@ -13,9 +13,11 @@ export function Sidebar(): JSX.Element {
   const collapsed = useApp((s) => s.settings?.sidebarCollapsed ?? false)
   const sites = useApp((s) => s.sites)
   const sources = useApp((s) => s.sources)
+  const netdiskAccounts = useApp((s) => s.netdiskAccounts)
   const updateSettings = useApp((s) => s.updateSettings)
 
   const enabledSites = sites.filter((s) => s.enabled && !s.unsupported).length
+  const loggedNetdisks = netdiskAccounts.filter((a) => a.loggedIn).length
 
   const nav: NavDef[] = [
     { to: '/', label: '首页', icon: 'home' },
@@ -23,6 +25,7 @@ export function Sidebar(): JSX.Element {
     { to: '/live', label: '电视直播', icon: 'live' },
     { to: '/library', label: '收藏与历史', icon: 'star' },
     { to: '/sites', label: '影视源', icon: 'layers', count: enabledSites },
+    { to: '/netdisk', label: '网盘账号', icon: 'cloud', count: loggedNetdisks || undefined },
     { to: '/settings', label: '设置', icon: 'settings', count: sources.length || undefined }
   ]
 

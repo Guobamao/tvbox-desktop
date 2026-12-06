@@ -11,6 +11,7 @@ import { Detail } from '@/pages/Detail'
 import { Player } from '@/pages/Player'
 import { Live } from '@/pages/Live'
 import { Library } from '@/pages/Library'
+import { Netdisk } from '@/pages/Netdisk'
 import { Sites } from '@/pages/Sites'
 import { Settings } from '@/pages/Settings'
 import '@/styles/pages.css'
@@ -49,6 +50,7 @@ export default function App(): JSX.Element {
             <Route path="/live" element={<Live />} />
             <Route path="/library" element={<Library />} />
             <Route path="/sites" element={<Sites />} />
+            <Route path="/netdisk" element={<Netdisk />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="*" element={noSources ? <FirstRun /> : <Home />} />
           </Routes>
@@ -71,12 +73,15 @@ function FirstRun(): JSX.Element {
         <div className="first-run-logo">T</div>
         <h1 className="first-run-title">欢迎使用 TVBox Desktop</h1>
         <p className="first-run-desc">
-          这是一个纯白极简的 Windows 影视聚合客户端。软件本身不提供任何内容，
-          请先添加一个 JSON 配置源（订阅地址或本地配置文件），之后即可聚合搜索、多线路选集播放。
+          这是一个纯白极简的 Windows 4K 影视聚合客户端。不内置任何影视站点内容，
+          请先在「网盘账号」扫码登录夸克 / UC / 阿里 / 百度网盘，再导入网盘蜘蛛订阅或添加下方 4K 模板，即可体验原画与转码播放。
         </p>
         <div className="first-run-actions">
-          <NavLink to="/settings" className="btn btn-primary">
-            前往添加配置源
+          <NavLink to="/netdisk" className="btn btn-primary">
+            前往网盘账号登录
+          </NavLink>
+          <NavLink to="/settings" className="btn">
+            导入订阅配置
           </NavLink>
           <NavLink to="/sites" className="btn">
             查看影视源
@@ -85,7 +90,7 @@ function FirstRun(): JSX.Element {
 
         {presets.length ? (
           <div className="first-run-presets">
-            <div className="first-run-presets-title">或者一键添加内置推荐订阅</div>
+            <div className="first-run-presets-title">或者一键添加 4K 网盘蜘蛛预设模板</div>
             {presets.map((preset) => (
               <div className="preset-row" key={preset.id}>
                 <div className="grow">
@@ -118,22 +123,22 @@ function FirstRun(): JSX.Element {
           <div className="first-run-step">
             <span className="first-run-num">1</span>
             <div>
-              <b>添加配置源</b>
-              <div className="text-3 fs-12">填入订阅 URL，或选择一个本地 .json 配置文件</div>
+              <b>登录网盘账号</b>
+              <div className="text-3 fs-12">在「网盘账号」扫码登录夸克 / UC / 阿里 / 百度网盘</div>
             </div>
           </div>
           <div className="first-run-step">
             <span className="first-run-num">2</span>
             <div>
-              <b>启用影视源</b>
-              <div className="text-3 fs-12">在「影视源」页测试连通性，关掉速度慢或失效的站点</div>
+              <b>导入 4K 蜘蛛订阅</b>
+              <div className="text-3 fs-12">添加上方网盘预设模板，或导入自己的 JSON 订阅</div>
             </div>
           </div>
           <div className="first-run-step">
             <span className="first-run-num">3</span>
             <div>
-              <b>搜索并播放</b>
-              <div className="text-3 fs-12">顶部搜索框回车即可同时查询全部站点</div>
+              <b>搜索并 4K 播放</b>
+              <div className="text-3 fs-12">按需单集转存不占空间，支持内嵌转码与外部 4K 硬解</div>
             </div>
           </div>
         </div>
