@@ -233,11 +233,24 @@ textarea {
 }
 
 .nav-item .nav-icon {
+  position: relative;
   width: 20px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   font-size: 16px;
+}
+
+.nav-dot {
+  display: none;
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 1.5px var(--bg);
 }
 
 .nav-item .nav-count {
@@ -253,6 +266,13 @@ textarea {
 .nav-item.active .nav-count {
   background: #fff;
   color: var(--accent);
+}
+
+.nav-item .nav-count-danger,
+.nav-item.active .nav-count-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 500;
 }
 
 .nav-group-title {
@@ -272,6 +292,9 @@ textarea {
 .sidebar.collapsed .sidebar-name,
 .sidebar.collapsed .nav-group-title {
   display: none;
+}
+.sidebar.collapsed .nav-dot {
+  display: block;
 }
 
 .sidebar-foot {

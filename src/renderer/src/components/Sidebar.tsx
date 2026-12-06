@@ -7,6 +7,8 @@ interface NavDef {
   label: string
   icon: IconName
   count?: number
+  alertBadge?: string
+  alertTitle?: string
 }
 
 export function Sidebar(): JSX.Element {
@@ -18,13 +20,27 @@ export function Sidebar(): JSX.Element {
 
   const enabledSites = sites.filter((s) => s.enabled && !s.unsupported).length
   const loggedNetdisks = netdiskAccounts.filter((a) => a.loggedIn).length
+  const expiredNetdisks = netdiskAccounts.filter((a) => a.expired)
 
   const nav: NavDef[] = [
     { to: '/', label: '首页', icon: 'home' },
     { to: '/live', label: '电视直播', icon: 'live' },
     { to: '/library', label: '收藏与历史', icon: 'star' },
     { to: '/sites', label: '影视源', icon: 'layers', count: enabledSites },
-    { to: '/netdisk', label: '网盘账号', icon: 'cloud', count: loggedNetdisks || undefined },
+    {
+      to: '/netdisk',
+      label: '网盘账号',
+      icon: 'cloud',
+      count: loggedNetdisks || undefined,
+      alertBadge: expiredNetdisks.length
+        ? expiredNetdisks.length === 1
+          ? '已过期'
+          : `${expiredNetdisks.length} 过期`
+        : undefined,
+      alertTitle: expiredNetdisks.length
+        ? `网盘账号（${expiredNetdisks.map((a) => a.name).join('、')}登录已过期）`
+        : undefined
+    },
     { to: '/settings', label: '设置', icon: 'settings', count: sources.length || undefined }
   ]
 
@@ -42,13 +58,18 @@ export function Sidebar(): JSX.Element {
             to={item.to}
             end={item.to === '/'}
             className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-            title={item.label}
+            title={item.alertTitle ?? item.label}
           >
             <span className="nav-icon">
               <Icon name={item.icon} />
+              {item.alertBadge ? <span className="nav-dot" aria-hidden="true" /> : null}
             </span>
             <span className="nav-label">{item.label}</span>
-            {item.count ? <span className="nav-count">{item.count}</span> : null}
+            {item.alertBadge ? (
+              <span className="nav-count nav-count-danger">{item.alertBadge}</span>
+            ) : item.count ? (
+              <span className="nav-count">{item.count}</span>
+            ) : null}
           </NavLink>
         ))}
       </nav>

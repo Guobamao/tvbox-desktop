@@ -428,6 +428,8 @@ interface AppState {
 
 let toastSeq = 0
 
+let netdiskBootChecked = false
+
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
   info: null,
@@ -479,6 +481,15 @@ export const useApp = create<AppState>((set, get) => ({
       ready: true
     })
     applyTheme(settings)
+    if (!netdiskBootChecked && netdiskAccounts.some((a) => a.loggedIn || a.expired)) {
+      netdiskBootChecked = true
+      void window.api.netdisk
+        .check()
+        .then((checked) => set({ netdiskAccounts: checked }))
+        .catch(() => {
+          /* 启动静默巡检，离线或网络异常时不打扰用户 */
+        })
+    }
   },
 
   async refreshNetdisk() {

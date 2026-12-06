@@ -218,11 +218,17 @@ export async function checkNetdiskAccounts(
     if (!acc || (!acc.cookie && !acc.refreshToken)) continue
     try {
       const updated = await p.checkStatus(acc)
-      await saveAccount(updated)
+      const latest = (await readNetdiskStore()).accounts[p.id]
+      if (latest && latest.cookie === acc.cookie && latest.refreshToken === acc.refreshToken) {
+        await saveAccount(updated)
+      }
     } catch (err) {
       const e = err as NetdiskAuthError
       if (e.code === 'AUTH_EXPIRED' || e.code === 'UNAUTHENTICATED') {
-        await updateAccount(p.id, { expired: true, checkedAt: Date.now() })
+        const latest = (await readNetdiskStore()).accounts[p.id]
+        if (latest && latest.cookie === acc.cookie && latest.refreshToken === acc.refreshToken) {
+          await updateAccount(p.id, { expired: true, checkedAt: Date.now() })
+        }
       }
       errors.set(p.id, e.message)
     }
