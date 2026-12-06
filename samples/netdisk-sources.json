@@ -1,0 +1,109 @@
+{
+  "format": "tvbox-desktop/1",
+  "name": "4K 网盘蜘蛛源示例配置",
+  "note": "原生支持公开 4K 网盘站（玩偶 4K / 木偶 4K / 蜡笔 / 至臻 / 多多 / 二小），支持 ext.site 多备用域名自动故障切换与 TVBox 标准 type:3 + csp_* 写法。",
+  "sites": [
+    {
+      "key": "wogg_4k",
+      "name": "玩偶 4K",
+      "type": "netdisk_spider",
+      "api": "csp_Wogg",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "template": "wogg",
+        "site": [
+          "https://wogg.xxooo.cf",
+          "https://wogg.888484.xyz",
+          "https://www.wogg.net"
+        ]
+      }
+    },
+    {
+      "key": "muou_4k",
+      "name": "木偶 4K",
+      "type": 3,
+      "api": "csp_Muou",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "site": [
+          "https://123.666291.xyz",
+          "https://muouso.fun"
+        ]
+      }
+    },
+    {
+      "key": "labi_4k",
+      "name": "蜡笔 4K",
+      "type": 3,
+      "api": "csp_Labi",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "site": [
+          "https://duopan.fun",
+          "https://feimao666.fun"
+        ]
+      }
+    },
+    {
+      "key": "zhizhen_4k",
+      "name": "至臻 4K",
+      "type": 3,
+      "api": "csp_Zhizhen",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "site": [
+          "https://mihdr.top",
+          "https://www.mihdr.top"
+        ]
+      }
+    },
+    {
+      "key": "duoduo_4k",
+      "name": "多多 4K",
+      "type": 3,
+      "api": "csp_Duoduo",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "site": [
+          "https://tv.yydsys.top",
+          "https://tv.yydsys.cc"
+        ]
+      }
+    },
+    {
+      "key": "erxiao_4k",
+      "name": "二小 4K",
+      "type": 3,
+      "api": "csp_Erxiao",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": {
+        "site": [
+          "https://erxiaofn.click",
+          "https://erxiaofn.site"
+        ]
+      }
+    }
+  ],
+  "lives": [],
+  "tvboxDesktop": {
+    "home": {
+      "sections": [
+        { "title": "玩偶 4K · 推荐更新", "site": "wogg_4k" },
+        { "title": "木偶 4K · 推荐更新", "site": "muou_4k" },
+        { "title": "至臻 4K · 推荐更新", "site": "zhizhen_4k" }
+      ]
+    }
+  }
+}

@@ -371,6 +371,82 @@ export function createStub() {
       return
     }
 
+    // ---------- M4 网盘蜘蛛测试桩（Wogg / FishCloud 多域名切换 / 带头代理流） ----------
+    if (url.pathname.startsWith('/fish-bad')) {
+      res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('Service Unavailable (simulated bad primary domain)')
+      return
+    }
+
+    if (
+      url.pathname === '/wogg' ||
+      url.pathname === '/wogg/' ||
+      url.pathname.startsWith('/wogg/index.php/vodsearch') ||
+      url.pathname.startsWith('/wogg/index.php/vodshow')
+    ) {
+      html(
+        `<nav><a href="/wogg/index.php/vodtype/88.html">4K原盘</a></nav>` +
+          `<div class="module-items">` +
+          `<div class="module-item"><a href="/wogg/index.php/voddetail/101.html" title="自检玩偶4K影片">` +
+          `<img data-src="${POSTER_1}"><div class="module-poster-item-title">自检玩偶4K影片</div>` +
+          `<div class="module-item-note">4K HDR</div></a></div></div>`
+      )
+      return
+    }
+
+    if (url.pathname === '/wogg/index.php/voddetail/101.html') {
+      html(
+        `<div class="module-info-heading"><h1>自检玩偶4K影片</h1></div>` +
+          `<div class="module-info-poster"><img src="${POSTER_1}"></div>` +
+          `<div class="module-info-introduction-content">自检玩偶4K详情简介</div>` +
+          `<div class="module-row-one"><a href="https://pan.quark.cn/s/selfwogg01">夸克4K</a><span>提取码: 8888</span></div>`
+      )
+      return
+    }
+
+    if (
+      url.pathname === '/fish-ok' ||
+      url.pathname === '/fish-ok/' ||
+      url.pathname.startsWith('/fish-ok/index.php/vod/search') ||
+      url.pathname.startsWith('/fish-ok/index.php/vod/show')
+    ) {
+      html(
+        `<nav><a href="/fish-ok/index.php/vod/show/id/89.html">4K臻享</a></nav>` +
+          `<div class="module-items">` +
+          `<div class="module-item"><a href="/fish-ok/index.php/vod/detail/id/202.html" title="自检木偶4K影片">` +
+          `<img data-src="${POSTER_2}"><div class="module-poster-item-title">自检木偶4K影片</div>` +
+          `<div class="module-item-note">杜比视界</div></a></div></div>`
+      )
+      return
+    }
+
+    if (url.pathname === '/fish-ok/index.php/vod/detail/id/202.html') {
+      html(
+        `<div class="module-info-heading"><h1>自检木偶4K影片</h1></div>` +
+          `<div class="module-info-introduction-content">自检木偶4K详情简介</div>` +
+          `<div class="module-row-one"><a href="https://www.alipan.com/s/selfali02">阿里4K</a></div>`
+      )
+      return
+    }
+
+    if (url.pathname === '/media/protected.mp4') {
+      const ck = String(req.headers.cookie ?? '')
+      const rf = String(req.headers.referer ?? '')
+      if (!ck.includes('__pus=selfok') || !rf.includes('pan.quark.cn')) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('Forbidden: missing Cookie or Referer')
+        return
+      }
+      const payload = Buffer.from('0123456789ABCDEF', 'utf8')
+      res.writeHead(200, {
+        'content-type': 'video/mp4',
+        'content-length': String(payload.length),
+        'accept-ranges': 'bytes'
+      })
+      res.end(payload)
+      return
+    }
+
     res.writeHead(404, { 'content-type': 'text/plain' })
     res.end('not found')
   })

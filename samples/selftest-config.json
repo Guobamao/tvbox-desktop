@@ -44,6 +44,34 @@
       "name": "自检·接口返回异常码",
       "type": "cms",
       "api": "http://127.0.0.1:8899/api-bad.php/provide/vod"
+    },
+    {
+      "key": "self_wogg",
+      "name": "自检·玩偶4K蜘蛛（type3+csp_Wogg）",
+      "type": 3,
+      "api": "csp_Wogg",
+      "ext": {
+        "site": ["http://127.0.0.1:8899/wogg"]
+      }
+    },
+    {
+      "key": "self_fish",
+      "name": "自检·木偶4K多域名容灾",
+      "type": "netdisk_spider",
+      "api": "csp_Muou",
+      "ext": {
+        "template": "fishcloud",
+        "site": [
+          "http://127.0.0.1:8899/fish-bad",
+          "http://127.0.0.1:8899/fish-ok"
+        ]
+      }
+    },
+    {
+      "key": "self_jar_unknown",
+      "name": "自检·未适配JavaSpider",
+      "type": 3,
+      "api": "csp_UnknownJar"
     }
   ],
   "lives": [

@@ -157,12 +157,13 @@ const check = (name, actual, expected) => {
 // 还原时按从旧到新的顺序补进去，至少把内容和排序保住。
 const libraryBackup = JSON.parse(await evalJs('window.api.library.get().then(l => JSON.stringify(l))'))
 
-console.log('\n[1/13] 六个路由都能渲染出标题')
+console.log('\n[1/14] 六个核心路由都能渲染出标题')
 for (const [hash, title] of [
   ['#/search', '分类浏览'],
   ['#/live', '电视直播'],
   ['#/library', '收藏与历史'],
   ['#/sites', '影视源'],
+  ['#/netdisk', '网盘账号'],
   ['#/settings', '设置']
 ]) {
   const got = await goto(hash, title)
@@ -183,7 +184,7 @@ const synced = JSON.parse(
   )
 )
 check('同步无错误', synced.error, null)
-check('解析出 5 个站点', synced.siteCount, 5)
+check('解析出 8 个站点', synced.siteCount, 8)
 check('解析出 2 个直播源', synced.liveCount, 2)
 check('解析出 1 个解析接口', synced.parseCount, 1)
 
@@ -204,6 +205,11 @@ const sites = JSON.parse(
 check('字符串 cms → type 3', sites.self_cms_base?.type, 3)
 check('数字 3 保持 type 3', sites.self_cms_tpl?.type, 3)
 check('字符串 html → type 1', sites.self_html_ok?.type, 1)
+check('type 3 + csp_Wogg → netdisk_spider', sites.self_wogg?.type, 'netdisk_spider')
+check('type 3 + 未适配 csp_* → type 0 且带 unsupported', {
+  t: sites.self_jar_unknown?.type,
+  hasErr: Boolean(sites.self_jar_unknown?.unsupported)
+}, { t: 0, hasErr: true })
 
 console.log('\n[4/13] 连通性测试（本地桩，结果可判定）')
 const tests = {}
@@ -219,16 +225,16 @@ check('选择器失效时如实报错', tests.self_html_bad.ok, false)
 check('CMS 异常码被识别', tests.self_cms_bad.ok, false)
 check('站点自定义请求头被带上', state.lastHeaders?.['x-self-test'], '1')
 
-console.log('\n[5/13] 界面渲染')
+console.log('\n[5/14] 界面渲染')
 await evalJs('location.reload()')
 await sleep(2500)
-check('影视源页渲染 5 行', (await goto('#/sites')).rows, 5)
+check('影视源页渲染 8 行', (await goto('#/sites')).rows, 8)
 await goto('#/')
 check('首页标题', await evalJs("document.querySelector('h1')?.textContent ?? ''"), 'TVBox Desktop')
 check(
-  '首页统计卡有 6 张',
+  '首页统计卡有 8 张',
   await evalJs("document.querySelectorAll('.stat').length"),
-  6
+  8
 )
 check('里程碑 5 个', await evalJs("document.querySelectorAll('.milestone').length"), 5)
 const errorsBeforeUi = pageErrors.length
@@ -1142,6 +1148,41 @@ const playerResult = await evalJs(
 )
 check('点完会给出结果，而不是一直转圈', /找到 \d+ 个|一个都没找到/.test(playerResult), true)
 console.log(`    （诊断）本机播放器：${localPlayers.length} 个，界面提示：${playerResult}`)
+
+console.log('\n[14/14] 网盘蜘蛛模板、多域名容灾、预设去 CMS 与网盘账号接口')
+const presets = JSON.parse(await evalJs('window.api.sources.presets().then(p => JSON.stringify(p))'))
+check('已移除旧 public-cms 内置预设', presets.some((p) => p.id === 'public-cms'), false)
+check('提供 netdisk-4k 蜘蛛预设模板', presets.some((p) => p.id === 'netdisk-4k'), true)
+
+const netdisks = JSON.parse(await evalJs('window.api.netdisk.list().then(l => JSON.stringify(l))'))
+check('网盘列表返回 6 个平台（4 支持 + 2 扩展）', netdisks.length, 6)
+check(
+  '网盘状态绝对不泄露明文凭证',
+  netdisks.every((n) => n.cookie === undefined && n.refreshToken === undefined && n.accessToken === undefined),
+  true
+)
+
+const spiderTests = JSON.parse(
+  await evalJs(`Promise.all([
+    window.api.sites.test('self_wogg'),
+    window.api.sites.test('self_fish')
+  ]).then(r => JSON.stringify(r))`)
+)
+check('Wogg 模板连通测试通过', spiderTests[0]?.ok, true)
+check('FishCloud 坏主域名(503)自动切换备用域名成功', spiderTests[1]?.ok && /127\.0\.0\.1:8899/.test(spiderTests[1]?.message ?? ''), true)
+
+const spiderSearch = JSON.parse(
+  await evalJs(
+    `window.api.search.run('自检', { sites: ['self_wogg', 'self_fish'] }).then(r => JSON.stringify(r))`
+  )
+)
+check('Wogg + FishCloud 聚合搜索均返回结果', spiderSearch.results?.every((r) => r.ok && r.list.length >= 1), true)
+
+const woggDetail = JSON.parse(
+  await evalJs(`window.api.detail.get('self_wogg', '101').then(d => JSON.stringify(d))`)
+)
+check('Wogg 详情抓取片名正确', woggDetail.vod_name, '自检玩偶4K影片')
+check('Wogg 详情识别夸克分享链接（未登录时产生提示或已登录出线路）', (woggDetail.lines?.length ?? 0) + (woggDetail.netdiskNotices?.length ?? 0) >= 1, true)
 
 // 把使用者原本的收藏与观看记录放回去。放在最后是因为 [10/13] 也会开播放页、
 // 也会往历史里写一条。

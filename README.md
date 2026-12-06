@@ -35,17 +35,13 @@
 
 安装位置默认为 `%LOCALAPPDATA%\Programs\TVBox Desktop`；安装向导里可以改，但**别装到 `C:\Program Files` 这类需要管理员权限的目录**——那样 `data\` 写不进去，配置会退回系统用户目录。
 
-### 装完就能用，不用自己找订阅
+### 原生 4K 网盘蜘蛛与无内置源引导
 
-首次启动会**自动装好一份内置订阅**（「公开可用源（苹果CMS 采集站）」：5 个实测存活的公开采集接口 + 1 个公开直播源 + 5 条首页内容位），并立刻同步一次。所以打开就是：
+软件**已移除旧版内置苹果 CMS 采集站**，默认不内置任何第三方影视站点内容。首次启动会进入引导页：
 
-- 首页直接有「电影 · 最近更新」「电影 · 动作片」「电视剧 · 国产剧」「动漫 · 日本」「综艺 · 最近更新」五排海报
-- 顶部搜索框回车就能同时搜这 5 个站
-- 「电视直播」页有 540 多个频道
-
-不想要了就在「设置 → 配置源」里删掉，删干净之后重启也不会自己冒出来。
-
-> 内置订阅**只带源**。API Key、外部播放器路径、收藏与观看历史都留在你自己的 `data\` 里，不会跟着安装包发出去，也不会在别人机器上出现。
+- 前往左侧「**网盘账号**」扫码（或手动粘贴凭证）登录 **夸克网盘 / UC 网盘 / 阿里云盘 / 百度网盘**（已预留天翼云盘、115 网盘扩展位）
+- 在引导页或「设置」手动添加 **4K 网盘蜘蛛源模板**（或导入自己的 JSON 订阅），支持 `netdisk_spider`、`ext.site` 多备用域名故障切换，以及 `data/spiders/*.js` 外置规则热更新
+- 详情页只读列目录（零转存），播放单集时按需转存到 `/TVBoxDesktop_Cache` 并自动 FIFO 清理防爆盘；内嵌播放支持网盘官方转码流，外部播放器（`mpv` / `PotPlayer`）自动透传请求头或本地代理播放 **4K 原画**
 
 > 程序**没有代码签名证书**，所以首次运行 Windows SmartScreen 会拦一下：点「更多信息」→「仍要运行」即可。这不是病毒提示，只是没买证书。
 >
@@ -136,7 +132,7 @@ src/
     src/store/useApp.ts 全局状态；mergeResults() 同名合并、findSourceGroup() 换源分组
 samples/
   demo-config.json     示例订阅（B 方言，含各种站点类型）
-  public-sources.json  实测存活的公开采集站（与内置推荐订阅内容一致）
+  netdisk-sources.json 4K 网盘蜘蛛源示例配置（多备用域名）
   selftest-config.json 自检用配置（全部指向本地桩服务器）
 shots/                 界面截图（firstrun / home / browse / sites / settings / settings-parse / settings-player / search / detail / player / library / library-history / live）
 scripts/
@@ -194,23 +190,22 @@ electron-builder.yml   打包配置（NSIS + zip，产物落 release/）
 
 | 值 | 含义 | 桌面端 |
 | --- | --- | --- |
-| `3` / `"cms"` | 苹果CMS（主力）；`api` 可写基地址，也可写带 `{ac}{wd}{pg}{t}{ids}` 占位符的模板 | ✅ 搜索 + 分类浏览 |
+| `"netdisk_spider"` | 原生网盘蜘蛛模板（`wogg` / `fishcloud`，配合 `ext.site` 多域名数组） | ✅ 搜索 + 分类 + 4K 网盘 |
+| `"js_spider"` | 外置 JS 热更新规则（放在 `data/spiders/*.js`） | ✅ 热加载 |
+| `"t4"` | 远程 T4 HTTP 蜘蛛协议 | ✅ 搜索 + 分类 + 详情 |
+| `3` / `"cms"` | 苹果CMS（若 `api` 为 `csp_*` 则按网盘模板/外置 JS/未适配 Spider 识别） | ✅ 搜索 + 分类浏览 |
 | `1` / `"html"` | 网页规则站，靠 `rules` 里的 CSS 选择器抓取 | ✅ 仅搜索 |
 | `4` / `"api"` | CMS 变体 | ✅ 搜索 + 分类浏览 |
-| `0` / `"spider"` | 需要配套 jar/dex，桌面端跑不了 | ❌ 会灰显并说明原因 |
+| `0` / `"spider"` | 未适配的 Java Spider（jar/dex），桌面端跑不了 | ❌ 会灰显并说明原因 |
 | `2` / 其它 | 未知类型 | ❌ 会灰显并说明原因 |
 
-站点级可选字段：`searchable`、`quickSearch`、`filterable`、`categories`、`header`、`timeout`、`enabled`。
+站点级可选字段：`searchable`、`quickSearch`、`filterable`、`categories`、`header`、`timeout`、`enabled`、`ext.site`。
 
-## 内置推荐订阅
+## 4K 网盘预设模板
 
-首启页和设置页会列出「公开可用源（苹果CMS 采集站）」。**打包版首启会自动装好**（见上面「装完就能用」）；开发模式下默认不启用，点一下「添加」才写进配置源。
+首启页和设置页提供「4K 网盘蜘蛛源模板（玩偶 / 木偶 / 蜡笔 / 至臻 / 多多 / 二小）」，**默认不自动安装**，点一下「添加」才会落盘到 `data\presets\netdisk-4k.json` 并注册为配置源。
 
-添加时配置内容会落到 `data\presets\public-cms.json`，而不是引用仓库里的 `samples/`，所以仓库删掉、换台机器都能继续用。
-
-自动安装只发生在「一个配置源都没有」且从未装过的机器上，靠 `data\bundled-sources.json` 这个标志位记住。你自己把源删光之后重启，它不会再回来。
-
-里面是目前实测存活的 5 个公开采集接口（非凡 / 量子 / 电影天堂 / 光速 / 素博）。这类站点随时可能失效，失效后在「影视源」页点「测试」就能看出来，删掉或关掉即可。想自己再找一批，用 `node scripts/probe-apis.mjs` 探活。
+由于不引用仓库里的 `samples/`，仓库删掉或换台机器都能继续使用便携目录 `data\`。
 
 ## 自检
 
@@ -397,7 +392,7 @@ node scripts/eval.mjs "#/sites" "document.title"   # 往运行中的窗口丢一
 node scripts/shot.mjs home detail player --wd=自检  # 按 CDP 截图到 shots/
 node scripts/shot.mjs search detail player --site=lzi --id=88770 --line=1   # 截真实源的页面
 node scripts/probe-apis.mjs       # 重新探活候选采集接口（默认读 scripts/candidates*.txt）
-node scripts/apply-sources.mjs samples/public-sources.json 庆余年   # 推进配置并跑全链路验证
+node scripts/apply-sources.mjs samples/netdisk-sources.json 庆余年   # 推进配置并跑全链路验证
 ```
 
 前四个需要 `npm run dev:debug` 已经在跑（走 CDP 端口 9222）。
