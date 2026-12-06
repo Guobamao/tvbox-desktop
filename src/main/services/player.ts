@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { PlayerInfo } from '@shared/types'
+import { getStreamEntry } from './localProxy'
 import { getSettings } from './settings'
 
 /**
@@ -235,9 +236,90 @@ export interface OpenPlayerResult {
   args: string[]
 }
 
+export interface OpenPlayerOptions {
+  streamToken?: string
+  useProxy?: boolean
+}
+
+function buildHeaderLines(headers: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const [k, v] of Object.entries(headers)) {
+    const cleanKey = k.trim()
+    const cleanVal = String(v ?? '').replace(/[\r\n]+/g, ' ').trim()
+    if (!cleanKey || !cleanVal) continue
+    out.push(`${cleanKey}: ${cleanVal}`)
+  }
+  return out
+}
+
+/**
+ * 针对 mpv / PotPlayer 拼装网盘直链的请求头参数。
+ * 若目标播放器不支持头部参数，或 Cookie 过长/含高危字符导致命令行存在截断风险，
+ * 自动降级为传入 localProxy 回环地址，既不暴露凭证又确保 100% 可播放。
+ */
+export function buildExternalPlayerArgs(
+  command: string,
+  targetUrl: string,
+  title: string,
+  template: string[],
+  headers?: Record<string, string>,
+  proxyUrl?: string,
+  forceProxy = false
+): string[] {
+  const exe = basename(command).toLowerCase()
+  const isDefaultTpl = template.length === 1 && template[0] === '{url}'
+  const lines = headers ? buildHeaderLines(headers) : []
+
+  if (!forceProxy && lines.length && isDefaultTpl) {
+    if (exe.includes('mpv')) {
+      const ua = headers?.['User-Agent'] ?? headers?.['user-agent']
+      const ref = headers?.Referer ?? headers?.referer
+      const extraHeaders = Object.entries(headers ?? {}).filter(
+        ([k, v]) =>
+          v &&
+          k.toLowerCase() !== 'user-agent' &&
+          k.toLowerCase() !== 'referer'
+      )
+      const extraFields = extraHeaders.map(
+        ([k, v]) => `${k.trim()}: ${String(v).replace(/[\r\n]+/g, ' ').trim()}`
+      )
+      const joined = extraFields.join(',')
+      // mpv 的 --http-header-fields 以逗号分隔；若 Cookie 本身含逗号/引号或过长则安全退回本地代理
+      const canPassDirect =
+        (!joined || (joined.length < 2200 && !extraFields.some((f) => f.includes(',') || f.includes('"')))) &&
+        !ua?.includes('"') &&
+        !ref?.includes('"')
+      if (canPassDirect) {
+        const args: string[] = []
+        if (ua) args.push(`--user-agent=${ua.replace(/[\r\n]+/g, ' ').trim()}`)
+        if (ref) args.push(`--referrer=${ref.replace(/[\r\n]+/g, ' ').trim()}`)
+        if (joined) args.push(`--http-header-fields=${joined}`)
+        if (title) args.push(`--force-media-title=${title}`)
+        args.push(targetUrl)
+        return args
+      }
+    } else if (exe.includes('potplayer')) {
+      const joined = lines.join('\r\n')
+      if (joined.length < 1800 && !joined.includes('"')) {
+        return [targetUrl, `/headers=${joined}`]
+      }
+    }
+  }
+
+  const finalUrl = proxyUrl || targetUrl
+  return template.map((arg) =>
+    arg.replace(/\{url\}/gi, finalUrl).replace(/\{title\}/gi, title || '')
+  )
+}
+
 /** 调用外部播放器打开一个地址 */
-export async function openInPlayer(rawUrl: string, title = ''): Promise<OpenPlayerResult> {
-  const url = (rawUrl ?? '').trim()
+export async function openInPlayer(
+  rawUrl: string,
+  title = '',
+  options: OpenPlayerOptions = {}
+): Promise<OpenPlayerResult> {
+  const entry = options.streamToken ? getStreamEntry(options.streamToken) : undefined
+  const url = (entry?.url ?? rawUrl ?? '').trim()
   if (!/^(https?|rtmp|rtsp|file):/i.test(url)) {
     throw new Error('播放地址不是受支持的协议')
   }
@@ -250,8 +332,14 @@ export async function openInPlayer(rawUrl: string, title = ''): Promise<OpenPlay
   const template = settings.externalPlayer.args?.length
     ? settings.externalPlayer.args
     : ['{url}']
-  const args = template.map((arg) =>
-    arg.replace(/\{url\}/gi, url).replace(/\{title\}/gi, title || '')
+  const args = buildExternalPlayerArgs(
+    command,
+    url,
+    title,
+    template,
+    entry?.headers,
+    entry?.proxyUrl,
+    Boolean(options.useProxy)
   )
 
   const child = spawn(command, args, { detached: true, stdio: 'ignore' })

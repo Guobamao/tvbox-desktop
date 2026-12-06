@@ -1,8 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron'
+import { copyFileSync, existsSync, mkdirSync, promises as fsp } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/ipc'
-import type { AiFrame, AiSummaryInput, AppInfo, FavoriteItem, HistoryItem, SearchOptions, SearchResponse } from '@shared/types'
+import type {
+  AiFrame,
+  AiSummaryInput,
+  AppInfo,
+  FavoriteItem,
+  HistoryItem,
+  NetdiskProviderId,
+  SearchOptions,
+  SearchResponse
+} from '@shared/types'
 import { getVodDetail } from './services/detail'
 import { summarizeEpisode, summarizeEpisodeVisual } from './services/ai'
 import { browseCategory, clearCategoryCache, listCategories } from './services/category'
@@ -19,8 +28,26 @@ import {
   removeHistoryGroup,
   toggleFavorite
 } from './services/library'
+import { startLocalProxy, stopLocalProxy } from './services/localProxy'
+import {
+  buildNetdiskExportData,
+  cancelQrLogin,
+  checkNetdiskAccounts,
+  cleanNetdiskCache,
+  cleanupAllOnQuit,
+  getNetdiskCredentialForCopy,
+  importNetdiskData,
+  listNetdiskAccounts,
+  logoutNetdisk,
+  pollQrLogin,
+  setManualCredential,
+  startNetdiskPeriodicCleanup,
+  startQrLogin
+} from './services/netdisk/manager'
+import { reloadJsSpiders } from './services/spiders/jsRunner'
 import { ensureReachableProxy } from './services/proxy'
 import { detectPlayers, openInPlayer } from './services/player'
+import type { OpenPlayerOptions } from './services/player'
 import {
   addParse,
   listParses,
@@ -33,7 +60,7 @@ import type { ResolveOptions } from './services/parse'
 import { cancelSearch, searchAll } from './services/search'
 import { DEFAULT_SETTINGS, getSettings, saveSettings } from './services/settings'
 import { getSites, setSiteEnabled, setSitesEnabled, testSite } from './services/sites'
-import { addPreset, ensureBundledSources, listPresets } from './services/presets'
+import { addPreset, listPresets } from './services/presets'
 import {
   addSource,
   hydrate,
@@ -53,7 +80,7 @@ const DATA_DIR = join(app.isPackaged ? dirname(app.getPath('exe')) : app.getAppP
 /** 把老版本留在默认 userData 里的 store 文件搬过来，避免升级后配置丢失 */
 function migrateLegacyData(legacy: string): void {
   if (legacy === DATA_DIR) return
-  for (const name of ['settings', 'sources', 'sites']) {
+  for (const name of ['settings', 'sources', 'sites', 'netdisk']) {
     const from = join(legacy, `${name}.json`)
     const to = join(DATA_DIR, `${name}.json`)
     if (existsSync(to) || !existsSync(from)) continue
@@ -257,7 +284,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.libraryClearHistory, () => clearHistory())
 
   ipcMain.handle(IPC.playerDetect, () => detectPlayers())
-  ipcMain.handle(IPC.playerOpen, (_e, url: string, title: string) => openInPlayer(url, title))
+  ipcMain.handle(
+    IPC.playerOpen,
+    (_e, url: string, title: string, options?: OpenPlayerOptions) => openInPlayer(url, title, options)
+  )
 
   ipcMain.handle(IPC.parseList, () => listParses())
   ipcMain.handle(
@@ -278,18 +308,68 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiSummaryVisual, (_e, input: AiSummaryInput, frames: AiFrame[]) =>
     summarizeEpisodeVisual(input, frames)
   )
+
+  ipcMain.handle(IPC.netdiskList, () => listNetdiskAccounts())
+  ipcMain.handle(IPC.netdiskCheck, (_e, provider?: NetdiskProviderId) =>
+    checkNetdiskAccounts(provider)
+  )
+  ipcMain.handle(IPC.netdiskQrStart, (_e, provider: NetdiskProviderId) => startQrLogin(provider))
+  ipcMain.handle(IPC.netdiskQrPoll, (_e, sessionId: string) => pollQrLogin(sessionId))
+  ipcMain.handle(IPC.netdiskQrCancel, (_e, sessionId: string) => cancelQrLogin(sessionId))
+  ipcMain.handle(
+    IPC.netdiskSetCredential,
+    (_e, provider: NetdiskProviderId, credential: string) =>
+      setManualCredential(provider, credential)
+  )
+  ipcMain.handle(IPC.netdiskLogout, (_e, provider: NetdiskProviderId) => logoutNetdisk(provider))
+  ipcMain.handle(IPC.netdiskCleanCache, (_e, provider?: NetdiskProviderId) =>
+    cleanNetdiskCache(provider)
+  )
+  ipcMain.handle(IPC.netdiskCopyConfig, async (_e, provider: NetdiskProviderId) => {
+    const { secret, label } = await getNetdiskCredentialForCopy(provider)
+    clipboard.writeText(secret)
+    return { label, length: secret.length }
+  })
+  ipcMain.handle(IPC.netdiskExportConfig, async () => {
+    const { payload, count } = await buildNetdiskExportData()
+    if (!count) throw new Error('当前没有已登录的网盘配置可导出')
+    if (!mainWindow) return { canceled: true, count: 0 }
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: '导出网盘账号配置',
+      defaultPath: 'tvbox-netdisk-accounts.json',
+      filters: [{ name: 'JSON 配置', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return { canceled: true, count: 0 }
+    await fsp.writeFile(res.filePath, JSON.stringify(payload, null, 2), 'utf8')
+    return { canceled: false, filePath: res.filePath, count }
+  })
+  ipcMain.handle(IPC.netdiskImportConfig, async () => {
+    if (!mainWindow) return { canceled: true, imported: [], skipped: [], accounts: [] }
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '导入网盘账号配置',
+      filters: [{ name: 'JSON 配置', extensions: ['json'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths[0]) {
+      return { canceled: true, imported: [], skipped: [], accounts: [] }
+    }
+    const text = await fsp.readFile(res.filePaths[0], 'utf8')
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''))
+    const out = await importNetdiskData(raw)
+    return { canceled: false, ...out }
+  })
+  ipcMain.handle(IPC.spiderReloadJs, () => reloadJsSpiders())
 }
 
 void app.whenReady().then(async () => {
   app.setAppUserModelId('com.tvbox.desktop')
 
-  // 必须在建窗口之前跑完：系统代理指向一个没在监听的端口时（代理软件退出了、
-  // Windows 的代理开关还留着），Chromium 的每个请求都会 ERR_PROXY_CONNECTION_FAILED，
-  // 海报和视频全黑，而主进程的 Node fetch 不读系统代理所以看起来一切正常。
   await ensureReachableProxy()
+  await startLocalProxy()
+  startNetdiskPeriodicCleanup()
 
-  // 房间号频道（huya:// / douyin://）换出来的 m3u8 带防盗链，
-  // 而 hls.js 没法自己设 Referer（forbidden header，会被静默忽略），只能在会话层补。
+  // 房间号频道（huya:// / douyin://）及网盘转码流需要会话层补请求头，
+  // 因为 hls.js 无法设置 Referer/Cookie 等 forbidden headers。
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['*://*/*'] },
     (details, callback) => {
@@ -301,9 +381,6 @@ void app.whenReady().then(async () => {
 
   registerIpc()
   await hydrate()
-  // 装完即用：一个配置源都没有时（全新安装）自动装好内置订阅并同步一次，
-  // 用户打开就能搜、能看直播，不必先自己去找订阅地址。
-  await ensureBundledSources()
   await createWindow()
 
   app.on('activate', () => {
@@ -315,6 +392,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
-  void flushStore()
+let quitCleaning = false
+app.on('before-quit', (e) => {
+  if (!quitCleaning) {
+    quitCleaning = true
+    e.preventDefault()
+    void Promise.race([
+      cleanupAllOnQuit().catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 2500))
+    ])
+      .then(() => Promise.all([stopLocalProxy(), flushStore()]))
+      .finally(() => app.exit(0))
+  }
 })

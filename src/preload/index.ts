@@ -17,10 +17,14 @@ import type {
   LiveResult,
   LiveResolved,
   LiveHealth,
+  NetdiskAccountStatus,
+  NetdiskProviderId,
   PlayerInfo,
   ParseInfo,
   ParseResult,
   ParseTestResult,
+  QrLoginSession,
+  QrPollResult,
   SearchOptions,
   SearchProgress,
   SearchResponse,
@@ -122,15 +126,21 @@ const api = {
 
   player: {
     detect: (): Promise<PlayerInfo[]> => ipcRenderer.invoke(IPC.playerDetect),
-    open: (url: string, title: string): Promise<{ player: string; args: string[] }> =>
-      ipcRenderer.invoke(IPC.playerOpen, url, title)
+    open: (
+      url: string,
+      title: string,
+      options?: { streamToken?: string; useProxy?: boolean }
+    ): Promise<{ player: string; args: string[] }> =>
+      ipcRenderer.invoke(IPC.playerOpen, url, title, options)
   },
 
   parse: {
     list: (): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseList),
-    /** 网页型地址走解析换直链；直链会原样返回（direct=true） */
-    resolve: (url: string, options?: { flag?: string; prefer?: string }): Promise<ParseResult> =>
-      ipcRenderer.invoke(IPC.parseResolve, url, options ?? {}),
+    /** 网页型地址走解析换直链；直链会原样返回（direct=true）；网盘地址走蜘蛛+网盘取链 */
+    resolve: (
+      url: string,
+      options?: { flag?: string; prefer?: string; siteKey?: string }
+    ): Promise<ParseResult> => ipcRenderer.invoke(IPC.parseResolve, url, options ?? {}),
     test: (url: string, target?: string): Promise<ParseTestResult> =>
       ipcRenderer.invoke(IPC.parseTest, url, target),
     add: (input: {
@@ -149,6 +159,43 @@ const api = {
     /** frames 是渲染进程从 <video> 抽的帧，走 IPC 传给主进程拼成多模态请求 */
     summarizeVisual: (input: AiSummaryInput, frames: AiFrame[]): Promise<AiSummaryResult> =>
       ipcRenderer.invoke(IPC.aiSummaryVisual, input, frames)
+  },
+
+  netdisk: {
+    list: (): Promise<NetdiskAccountStatus[]> => ipcRenderer.invoke(IPC.netdiskList),
+    check: (provider?: NetdiskProviderId): Promise<NetdiskAccountStatus[]> =>
+      ipcRenderer.invoke(IPC.netdiskCheck, provider),
+    qrStart: (provider: NetdiskProviderId): Promise<QrLoginSession> =>
+      ipcRenderer.invoke(IPC.netdiskQrStart, provider),
+    qrPoll: (sessionId: string): Promise<QrPollResult> =>
+      ipcRenderer.invoke(IPC.netdiskQrPoll, sessionId),
+    qrCancel: (sessionId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.netdiskQrCancel, sessionId),
+    setCredential: (
+      provider: NetdiskProviderId,
+      credential: string
+    ): Promise<NetdiskAccountStatus> =>
+      ipcRenderer.invoke(IPC.netdiskSetCredential, provider, credential),
+    logout: (provider: NetdiskProviderId): Promise<NetdiskAccountStatus[]> =>
+      ipcRenderer.invoke(IPC.netdiskLogout, provider),
+    cleanCache: (
+      provider?: NetdiskProviderId
+    ): Promise<{ removed: number; errors: string[] }> =>
+      ipcRenderer.invoke(IPC.netdiskCleanCache, provider),
+    copyConfig: (provider: NetdiskProviderId): Promise<{ label: string; length: number }> =>
+      ipcRenderer.invoke(IPC.netdiskCopyConfig, provider),
+    exportConfig: (): Promise<{ canceled: boolean; filePath?: string; count: number }> =>
+      ipcRenderer.invoke(IPC.netdiskExportConfig),
+    importConfig: (): Promise<{
+      canceled: boolean
+      imported: string[]
+      skipped: string[]
+      accounts: NetdiskAccountStatus[]
+    }> => ipcRenderer.invoke(IPC.netdiskImportConfig)
+  },
+
+  spider: {
+    reloadJs: (): Promise<{ loaded: string[] }> => ipcRenderer.invoke(IPC.spiderReloadJs)
   }
 }
 

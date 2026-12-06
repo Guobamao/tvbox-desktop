@@ -85,11 +85,72 @@ const REFERER_RULES: Array<{ re: RegExp; referer: string; origin: string }> = [
     re: /(douyin|douyincdn|bytefcdn|volccdn|pstatp|ixigua|bytedance|byteimg|snssdk)\.com/i,
     referer: 'https://live.douyin.com/',
     origin: 'https://live.douyin.com'
+  },
+  {
+    re: /baidupcs\.com/i,
+    referer: 'https://pan.baidu.com/',
+    origin: 'https://pan.baidu.com'
   }
 ]
 
-/** 命中平台规则时返回要补的头部；https 才补 Origin（http 下实测不需要，多补反而可能被拒） */
+interface DynamicHeaderRule {
+  origin: string
+  pathPrefix: string
+  headers: Record<string, string>
+  expiresAt: number
+}
+
+const dynamicRules: DynamicHeaderRule[] = []
+
+/**
+ * 为网盘官方转码流（m3u8 与其相对分片 ts/m4s）或直链注册会话层动态请求头。
+ * 这样在 onBeforeSendHeaders 里就能自动补齐 Cookie / Referer / User-Agent。
+ */
+export function registerDynamicHeaders(
+  url: string,
+  headers: Record<string, string>,
+  ttlMs = 2 * 60 * 60 * 1000
+): void {
+  try {
+    const parsed = new URL(url)
+    const dir = parsed.pathname.slice(0, parsed.pathname.lastIndexOf('/') + 1)
+    const now = Date.now()
+    for (let i = dynamicRules.length - 1; i >= 0; i--) {
+      if (dynamicRules[i].expiresAt <= now) dynamicRules.splice(i, 1)
+    }
+    const cleaned: Record<string, string> = {}
+    for (const [k, v] of Object.entries(headers)) {
+      if (v && k.toLowerCase() !== 'host') cleaned[k] = v
+    }
+    if (!Object.keys(cleaned).length) return
+    dynamicRules.unshift({
+      origin: parsed.origin,
+      pathPrefix: dir,
+      headers: cleaned,
+      expiresAt: now + ttlMs
+    })
+    if (dynamicRules.length > 64) dynamicRules.length = 64
+  } catch {
+    // 非法 URL 忽略
+  }
+}
+
+/** 命中平台规则或动态网盘流规则时返回要补的头部 */
 export function headersFor(url: string): Record<string, string> | null {
+  const now = Date.now()
+  try {
+    const parsed = new URL(url)
+    const hit = dynamicRules.find(
+      (r) =>
+        r.expiresAt > now &&
+        r.origin === parsed.origin &&
+        (parsed.pathname.startsWith(r.pathPrefix) || parsed.href === url)
+    )
+    if (hit) return hit.headers
+  } catch {
+    // 忽略
+  }
+
   const rule = REFERER_RULES.find((r) => r.re.test(url))
   if (!rule) return null
   const headers: Record<string, string> = { Referer: rule.referer }

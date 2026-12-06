@@ -1,6 +1,10 @@
-import type { ParseAttempt, ParseInfo, ParseItem, ParseResult, ParseStat, ParseTestResult } from '@shared/types'
-import { decodeResponse, parseLooseJson, request } from './http'
+import type { ParseAttempt, ParseInfo, ParseItem, ParseResult, ParseStat, ParseTestResult, SubtitleTrack } from '@shared/types'
+import { DEFAULT_UA, decodeResponse, parseLooseJson, request } from './http'
+import { registerStream } from './localProxy'
+import { getSite } from './sites'
+import { isSpiderSite, spiderPlay } from './spider'
 import { listSources, getParsed } from './sources'
+import { registerDynamicHeaders } from './streamResolve'
 import { readStore, writeStore } from './store'
 
 /**
@@ -484,14 +488,101 @@ export interface ResolveOptions {
   flag?: string
   /** 用户在界面上手动指定的一条解析（按名字或地址） */
   prefer?: string
+  /** 所属站点 key（蜘蛛站点与 netdisk:// 走原生取链） */
+  siteKey?: string
+}
+
+async function resolveSpiderMedia(
+  url: string,
+  options: ResolveOptions
+): Promise<ParseResult> {
+  const started = Date.now()
+  const site = options.siteKey ? await getSite(options.siteKey) : undefined
+  const resolved = await spiderPlay(site, url, options.flag)
+  const isDisguisedName =
+    Boolean(resolved.format) &&
+    !/\.(mp4|mkv|ts|flv|mov|avi|webm|m4v|m3u8)$/i.test(resolved.fileName)
+  const proxyFileName = isDisguisedName
+    ? `${resolved.fileName.replace(/\.[^.]+$/, '') || 'stream'}.${resolved.format}`
+    : resolved.fileName
+  const headers: Record<string, string> = { ...resolved.headers }
+  const hasKey = (k: string): boolean =>
+    Object.keys(headers).some((hk) => hk.toLowerCase() === k && Boolean(headers[hk]?.trim()))
+  if (!hasKey('user-agent')) headers['User-Agent'] = DEFAULT_UA
+  const needsCookie = hasKey('cookie')
+
+  registerDynamicHeaders(resolved.url, headers)
+  if (resolved.transcodeUrl) {
+    registerDynamicHeaders(resolved.transcodeUrl, headers)
+  }
+
+  let subtitles: SubtitleTrack[] | undefined
+  if (resolved.subtitles?.length) {
+    subtitles = await Promise.all(
+      resolved.subtitles.map(async (sub) => {
+        const subProxy = await registerStream({
+          url: sub.url,
+          headers: sub.headers ?? headers,
+          fileName: sub.name
+        })
+        return { name: sub.name, url: subProxy.proxyUrl, format: sub.format }
+      })
+    )
+  }
+
+  // 仅需 Referer 的线路直接直连播放（会话层 + hls.js xhrSetup 已注入 Referer），
+  // 只有需要 Cookie 或需剥离伪装文件头的线路才走本地代理
+  if (!needsCookie && !isDisguisedName) {
+    return {
+      ok: true,
+      url: resolved.url,
+      direct: true,
+      parseName: `${resolved.provider.toUpperCase()} 直链`,
+      ms: Date.now() - started,
+      attempts: [],
+      transcodeUrl: resolved.transcodeUrl,
+      format: resolved.format,
+      fileName: resolved.fileName,
+      fileSize: resolved.fileSize,
+      provider: resolved.provider,
+      subtitles
+    }
+  }
+
+  const flag = options.flag ?? ''
+  const wantAccelerate = !/流畅|转码/.test(flag)
+  const concurrency = resolved.provider === 'baidu' ? 4 : 6
+  const entry = await registerStream({
+    url: resolved.url,
+    headers,
+    fileName: proxyFileName,
+    accelerate: wantAccelerate,
+    concurrency
+  })
+
+  return {
+    ok: true,
+    url: entry.proxyUrl,
+    direct: false,
+    parseName: `${resolved.provider.toUpperCase()} 网盘直链`,
+    ms: Date.now() - started,
+    attempts: [],
+    streamToken: entry.token,
+    proxyUrl: entry.proxyUrl,
+    transcodeUrl: resolved.transcodeUrl,
+    format: resolved.format,
+    fileName: resolved.fileName,
+    fileSize: resolved.fileSize,
+    provider: resolved.provider,
+    subtitles
+  }
 }
 
 /**
  * 把一个播放地址变成「真的能播的地址」。
  *
+ * netdisk:// 走网盘按需转存 + 本地代理/转码双链；
  * 直链直接放行；网页地址则按排行依次问每一条解析接口，第一个成功就返回。
- * 失败**不抛异常**，而是把每条接口的失败原因一起返回 —— 界面上要能列出来让用户
- * 知道是「全都挂了」还是「某一条超时」。
  */
 export async function resolvePlayUrl(
   rawUrl: string,
@@ -499,6 +590,16 @@ export async function resolvePlayUrl(
 ): Promise<ParseResult> {
   const url = (rawUrl ?? '').trim()
   if (!url) throw new Error('没有播放地址')
+
+  if (url.startsWith('netdisk://')) {
+    return resolveSpiderMedia(url, options)
+  }
+  if (options.siteKey) {
+    const site = await getSite(options.siteKey)
+    if (site && isSpiderSite(site) && !isDirectMedia(url)) {
+      return resolveSpiderMedia(url, options)
+    }
+  }
 
   if (isDirectMedia(url)) {
     return { ok: true, url, direct: true, ms: 0, attempts: [] }
