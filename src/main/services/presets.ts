@@ -2,17 +2,13 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import type { ConfigSource, SourcePresetInfo } from '@shared/types'
-import { addSource, listSources, syncSource } from './sources'
-import { readStore, writeStore } from './store'
-
-/** 记住「内置订阅已经送过了」，避免用户删光后重启又冒出来 */
-const BUNDLED_FLAG = 'bundled-sources'
+import { addSource, listSources } from './sources'
 
 /**
- * 内置推荐订阅。
+ * 网盘 4K 蜘蛛源推荐预设模板。
  *
- * 打包版走 `ensureBundledSources()`：装完直接就是「带源」状态，打开就能搜。
- * 设置页里仍然把它列出来，用户可以随时删掉，删干净了也不会自己长回来。
+ * 移除了旧版内置苹果 CMS 预设与首启自动安装逻辑：全新启动时进入引导页，
+ * 由用户自行导入网盘蜘蛛订阅或手动点击添加此模板。
  *
  * 点「添加」时会把配置内容落到 <数据目录>/presets/<id>.json，
  * 而不是引用仓库里的 samples/，这样仓库删了、应用换台机器也能继续用。
@@ -35,82 +31,129 @@ export interface SourcePreset {
   }
 }
 
-const PUBLIC_CMS: SourcePreset = {
-  id: 'public-cms',
-  name: '公开可用源（苹果CMS 采集站）',
-  desc: '实测存活的 5 个公开采集接口 + 2 个公开直播源。这类源随时可能失效，失效后在「影视源」「电视直播」页一看便知。',
-  siteCount: 5,
-  liveCount: 2,
+const NETDISK_4K_TEMPLATE: SourcePreset = {
+  id: 'netdisk-4k',
+  name: '4K 网盘蜘蛛源模板（玩偶 / 木偶 / 蜡笔 / 至臻 / 多多 / 二小）',
+  desc: '原生 TypeScript 蜘蛛模板，支持多备用域名自动故障切换与夸克/UC/阿里/百度网盘 4K 原画及转码播放。使用前请在「网盘账号」页扫码登录对应网盘。',
+  siteCount: 6,
+  liveCount: 0,
   config: {
     format: 'tvbox-desktop/1',
-    name: '公开可用源（苹果CMS 采集站）',
-    note: '实测存活的公开采集接口，全部是标准苹果CMS v10 的 /api.php/provide/vod。判断标准有三条：列表接口有数据、带 wd 的搜索有结果、详情能解析出剧集地址。直播源一 txt 一 m3u，用来覆盖两种解析格式。',
+    name: '4K 网盘蜘蛛源模板',
+    note: '原生网盘蜘蛛配置示例。每个站点可在 ext.site 中配置多个备用域名，主域名不可达时自动切换；若上游站更换域名，可在配置源中修改 ext.site 或在 data/spiders/ 放入外置 JS 规则热更新。',
     sites: [
       {
-        key: 'ffzy',
-        name: '非凡资源',
-        type: 'cms',
-        api: 'https://api.ffzyapi.com/api.php/provide/vod',
-        searchable: 1
+        key: 'wogg_4k',
+        name: '玩偶 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Wogg',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'wogg',
+          site: [
+            'https://wogg.xxooo.cf',
+            'https://wogg.888484.xyz',
+            'https://www.wogg.net'
+          ]
+        }
       },
       {
-        key: 'lzi',
-        name: '量子资源',
-        type: 'cms',
-        api: 'https://cj.lziapi.com/api.php/provide/vod',
-        searchable: 1
+        key: 'muou_4k',
+        name: '木偶 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Muou',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://123.666291.xyz',
+            'https://muouso.fun'
+          ]
+        }
       },
       {
-        key: 'dyttzy',
-        name: '电影天堂资源',
-        type: 'cms',
-        api: 'https://caiji.dyttzyapi.com/api.php/provide/vod',
-        searchable: 1
+        key: 'labi_4k',
+        name: '蜡笔 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Labi',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://duopan.fun',
+            'https://feimao666.fun'
+          ]
+        }
       },
       {
-        key: 'guangsu',
-        name: '光速资源',
-        type: 'cms',
-        api: 'https://api.guangsuapi.com/api.php/provide/vod',
-        searchable: 1
+        key: 'zhizhen_4k',
+        name: '至臻 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Zhizhen',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://mihdr.top',
+            'https://www.mihdr.top'
+          ]
+        }
       },
       {
-        key: 'subo',
-        name: '素博资源',
-        type: 'cms',
-        api: 'https://subocaiji.com/api.php/provide/vod',
-        searchable: 1
+        key: 'duoduo_4k',
+        name: '多多 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Duoduo',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://tv.yydsys.top',
+            'https://tv.yydsys.cc'
+          ]
+        }
+      },
+      {
+        key: 'erxiao_4k',
+        name: '二小 4K',
+        type: 'netdisk_spider',
+        api: 'csp_Erxiao',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1,
+        ext: {
+          template: 'fishcloud',
+          site: [
+            'https://erxiaofn.click',
+            'https://erxiaofn.site'
+          ]
+        }
       }
     ],
-    // 只留 IPv4 那一条。实测 Gather.m3u 的 123 条线路里 108 条（88%）拉不起来，
-    // 而且它和 iptv4.txt 一个重名的频道都没有（补不上线路），留着只会让频道列表
-    // 里多出一堆点开就失败的卡。
-    lives: [
-      {
-        name: '公开直播源·IPv4（txt）',
-        type: 0,
-        url: 'https://live.zbds.top/tv/iptv4.txt'
-      }
-    ],
-    // 首页内容位。写在这里的行优先于「每个源一条最近更新」的默认行为，
-    // 让首启就有几行带分类的内容，而不是五条一模一样的「最近更新」。
-    // typeId 用的是苹果CMS v10 的默认分类 id（6=动作片、13=国产剧、42=日本动漫），
-    // 这五条都在真实源上逐条验证过 20 条有内容。
+    lives: [],
     tvboxDesktop: {
       home: {
         sections: [
-          { title: '电影 · 最近更新', site: 'dyttzy' },
-          { title: '电影 · 动作片', site: 'ffzy', typeId: 6 },
-          { title: '电视剧 · 国产剧', site: 'lzi', typeId: 13 },
-          { title: '动漫 · 日本', site: 'guangsu', typeId: 42 },
-          { title: '综艺 · 最近更新', site: 'subo' }
+          { title: '玩偶 4K · 推荐更新', site: 'wogg_4k' },
+          { title: '木偶 4K · 推荐更新', site: 'muou_4k' },
+          { title: '至臻 4K · 推荐更新', site: 'zhizhen_4k' }
         ]
       }
     }
   }
 }
 
-export const SOURCE_PRESETS: SourcePreset[] = [PUBLIC_CMS]
+export const SOURCE_PRESETS: SourcePreset[] = [NETDISK_4K_TEMPLATE]
 
 export function listPresets(): SourcePresetInfo[] {
   return SOURCE_PRESETS.map(({ id, name, desc, siteCount, liveCount }) => ({
@@ -125,7 +168,7 @@ export function listPresets(): SourcePresetInfo[] {
 /** 把预设落成数据目录里的一个本地配置文件，再注册成配置源 */
 export async function addPreset(id: string): Promise<ConfigSource> {
   const preset = SOURCE_PRESETS.find((p) => p.id === id)
-  if (!preset) throw new Error('没有这个内置订阅')
+  if (!preset) throw new Error('没有这个内置订阅模板')
 
   const dir = join(app.getPath('userData'), 'presets')
   mkdirSync(dir, { recursive: true })
@@ -134,39 +177,7 @@ export async function addPreset(id: string): Promise<ConfigSource> {
 
   const existing = await listSources()
   const already = existing.find((s) => s.url === file)
-  if (already) throw new Error('这个内置订阅已经添加过了')
+  if (already) throw new Error('这个订阅模板已经添加过了')
   return addSource({ name: preset.name, url: file, kind: 'file' })
-}
-
-/**
- * 首启把内置订阅装好，让打包版「装完即用」。
- *
- * 只在一个配置源都没有的时候执行 —— 用户自己删光了就不该再冒出来。
- * 装上之后立刻同步一次，这样首屏的「影视源」和「电视直播」就有数据，
- * 不用等用户手动点「同步配置」。
- *
- * 只带**订阅源**，不带设置：API Key、外部播放器路径、收藏与观看历史
- * 都属于使用者的个人数据，绝不能跟着安装包发出去。
- *
- * 用一个标志位记住「已经送过了」：用户之后自己把源删光、重启，不会又长回来。
- */
-export async function ensureBundledSources(): Promise<boolean> {
-  if (SOURCE_PRESETS.length === 0) return false
-  if (await readStore<boolean>(BUNDLED_FLAG, false)) return false
-  const existing = await listSources()
-  if (existing.length) {
-    await writeStore(BUNDLED_FLAG, true)
-    return false
-  }
-  try {
-    const source = await addPreset(SOURCE_PRESETS[0].id)
-    await writeStore(BUNDLED_FLAG, true)
-    await syncSource(source.id)
-    return true
-  } catch (err) {
-    // 写不进去就退回首启引导页，用户仍然可以手动添加
-    console.error('[presets] 首启写入内置订阅失败：', err)
-    return false
-  }
 }
 

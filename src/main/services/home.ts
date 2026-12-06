@@ -5,6 +5,7 @@ import { cmsItemToVod } from './search'
 import { getSettings } from './settings'
 import { getSites, resolveHeader } from './sites'
 import { getParsed, listSources } from './sources'
+import { isSpiderSite, spiderCategory, spiderHome } from './spider'
 
 /** 每个内容位最多放多少条。首页是横向滑动的，太多没必要，也省流量 */
 const LIMIT = 24
@@ -44,9 +45,10 @@ function matchSite(sites: Site[], ref: string): Site | undefined {
   )
 }
 
-/** 只对苹果CMS 类型的站点拉内容：网页规则站的「最近更新」得靠 HTML 规则，暂时不做 */
-function isCms(site: Site): boolean {
-  return (site.type === 3 || site.type === 4) && site.enabled && !site.unsupported && !!site.api
+/** 支持首页内容位的站点类型：苹果CMS 与 原生蜘蛛/JS/T4 */
+function isHomeSupported(site: Site): boolean {
+  const hasEndpoint = isSpiderSite(site) ? Boolean(site.sites?.length || site.api) : Boolean(site.api)
+  return (site.type === 3 || site.type === 4 || isSpiderSite(site)) && site.enabled && !site.unsupported && hasEndpoint
 }
 
 async function buildPlan(): Promise<{ plans: Plan[]; missing: HomeSection[] }> {
@@ -74,7 +76,7 @@ async function buildPlan(): Promise<{ plans: Plan[]; missing: HomeSection[] }> {
         })
         continue
       }
-      if (!isCms(site)) {
+      if (!isHomeSupported(site)) {
         missing.push({
           key: `unsupported:${source.id}:${site.key}`,
           title: title || site.name,
@@ -82,7 +84,7 @@ async function buildPlan(): Promise<{ plans: Plan[]; missing: HomeSection[] }> {
           siteKey: site.key,
           siteName: site.name,
           items: [],
-          error: `${site.name} 不是苹果CMS 类型，首页内容位暂时只支持这类源`
+          error: `${site.name} 暂不支持首页内容位`
         })
         continue
       }
@@ -104,7 +106,7 @@ async function buildPlan(): Promise<{ plans: Plan[]; missing: HomeSection[] }> {
   // 这样第一次用的用户打开首页就有东西看，而不是一片空白。
   if (!plans.length) {
     for (const site of sites) {
-      if (!isCms(site)) continue
+      if (!isHomeSupported(site)) continue
       plans.push({
         key: `${site.key}::latest`,
         title: `${site.name} · 最近更新`,
@@ -126,6 +128,14 @@ async function loadSection(plan: Plan): Promise<HomeSection> {
     siteName: plan.site.name
   }
   try {
+    if (isSpiderSite(plan.site)) {
+      const items = plan.typeId
+        ? (await spiderCategory(plan.site, plan.typeId, 1)).list.slice(0, LIMIT)
+        : (await spiderHome(plan.site)).list.slice(0, LIMIT)
+      if (!items.length) return { ...base, items: [], error: '这一个内容位没有返回数据' }
+      return { ...base, items }
+    }
+
     // ac=detail 会连 vod_play_url 一起带回来，点进详情就不用再请求一次
     const url = plan.typeId
       ? buildCmsBrowseUrl(plan.site, 'detail', [plan.typeId], 1)

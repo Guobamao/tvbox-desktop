@@ -4,6 +4,7 @@ import { buildCmsUrl, isCmsOk } from './cms'
 import { fetchText, matchHeaderRules } from './http'
 import { getSettings } from './settings'
 import { getParsed, listSources } from './sources'
+import { getActiveSiteDomain, isSpiderSite, spiderTest } from './spider'
 import { readStore, writeStore } from './store'
 
 const NAME = 'sites'
@@ -53,6 +54,9 @@ export async function getSites(): Promise<Site[]> {
         if (ov.timeout) merged.timeout = ov.timeout
         if (ov.header) merged.header = { ...merged.header, ...ov.header }
         if (ov.health !== undefined) merged.health = ov.health
+      }
+      if (merged.sites?.length) {
+        merged.activeSite = getActiveSiteDomain(merged)
       }
       out.push(merged)
     }
@@ -108,13 +112,19 @@ export async function testSite(key: string): Promise<TestResult> {
   const site = await getSite(key)
   if (!site) return { ok: false, ms: 0, message: '站点不存在' }
   if (site.unsupported) return { ok: false, ms: 0, message: site.unsupported }
-  if (!site.api) return { ok: false, ms: 0, message: '站点未配置接口地址' }
+  if (!site.api && !site.sites?.length) return { ok: false, ms: 0, message: '站点未配置接口地址' }
 
   const settings = await getSettings()
   const timeout = site.timeout ?? settings.timeout
   const start = Date.now()
 
   try {
+    if (isSpiderSite(site)) {
+      const res = await spiderTest(site)
+      await saveHealth(key, res.ok ? res.ms : -1)
+      return res
+    }
+
     if (site.type === 3 || site.type === 4) {
       const url = buildCmsUrl(site, { ac: 'detail', pg: 1 })
       const header = await resolveHeader(site, url)

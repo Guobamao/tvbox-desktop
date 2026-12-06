@@ -4,6 +4,7 @@ import { fetchText, parseLooseJson } from './http'
 import { cmsItemToVod } from './search'
 import { getSettings } from './settings'
 import { getSites, resolveHeader } from './sites'
+import { isSpiderSite, spiderCategory, spiderHome } from './spider'
 
 /**
  * 分类浏览。
@@ -256,11 +257,16 @@ async function loadClasses(site: Site): Promise<SiteClass[]> {
 
   const task = (async (): Promise<SiteClass[]> => {
     try {
-      const url = buildCmsUrl(site, { ac: 'list' })
-      const text = await fetchText(url, { header: await resolveHeader(site, url) })
-      const payload = parseLooseJson(text)
-      if (!isCmsOk(payload)) return []
-      const classes = normalizeClasses((payload as Record<string, unknown>).class)
+      let classes: SiteClass[]
+      if (isSpiderSite(site)) {
+        classes = (await spiderHome(site)).classes
+      } else {
+        const url = buildCmsUrl(site, { ac: 'list' })
+        const text = await fetchText(url, { header: await resolveHeader(site, url) })
+        const payload = parseLooseJson(text)
+        if (!isCmsOk(payload)) return []
+        classes = normalizeClasses((payload as Record<string, unknown>).class)
+      }
       // 期间换过配置源就别写回缓存了，否则上一套源的分类树会盖住新的
       if (gen === categoryGeneration) classCache.set(site.key, { at: Date.now(), classes })
       return classes
@@ -278,7 +284,9 @@ async function loadClasses(site: Site): Promise<SiteClass[]> {
 
 /** 汇总各站点的分类，按「大类 → 子分类」归并后返回目录 */
 export async function listCategories(): Promise<CategoryBucket[]> {
-  const sites = (await getSites()).filter((s) => s.enabled && (s.type === 3 || s.type === 4))
+  const sites = (await getSites()).filter(
+    (s) => s.enabled && !s.unsupported && (s.type === 3 || s.type === 4 || isSpiderSite(s))
+  )
   const trees = await Promise.all(
     sites.map(async (site) => ({ site, classes: await loadClasses(site) }))
   )
@@ -339,6 +347,26 @@ async function browseSite(
 ): Promise<SitePage> {
   const started = Date.now()
   try {
+    if (isSpiderSite(site)) {
+      const res = await spiderCategory(site, typeIds[0] ?? '1', page)
+      const ms = Date.now() - started
+      const list = res.list.slice(0, limit)
+      if (!list.length) {
+        return { result: fail(site, '这个分类下没有返回内容', ms), pageCount: res.pageCount }
+      }
+      return {
+        result: {
+          siteKey: site.key,
+          siteName: site.name,
+          ok: true,
+          ms,
+          message: `返回 ${list.length} 条`,
+          list
+        },
+        pageCount: res.pageCount
+      }
+    }
+
     // ac=detail 会把 vod_play_url 一起带回来，详情页就不用再请求一次
     const url = buildCmsBrowseUrl(site, 'detail', typeIds, page)
     const text = await fetchText(url, { header: await resolveHeader(site, url) })
