@@ -3,8 +3,20 @@
  * 这里的结构同时兼容 TVBox 既有生态与桌面端扩展字段。
  */
 
-/** 站点类型：0=需spider 1=网页/规则 2=自定义 3=苹果CMS 4=CMS变体 */
-export type SiteType = 0 | 1 | 2 | 3 | 4
+/**
+ * 站点类型：
+ *   0=未适配的 Java Spider  1=网页规则  2=未知类型  3=苹果CMS  4=CMS变体
+ *   'netdisk_spider'=原生网盘站模板  'js_spider'=外置JS热更新规则  't4'=远程T4接口
+ */
+export type SiteType = 0 | 1 | 2 | 3 | 4 | 'netdisk_spider' | 'js_spider' | 't4'
+
+export type NetdiskProviderId = 'quark' | 'uc' | 'alipan' | 'baidu' | 'tianyi' | 'pan115'
+
+export interface SubtitleTrack {
+  name: string
+  url: string
+  format?: 'srt' | 'ass' | 'vtt'
+}
 
 export interface Site {
   key: string
@@ -33,6 +45,12 @@ export interface Site {
   unsupported?: string
   /** 手写配置的网页解析规则 */
   rules?: HtmlRules
+  /** 原生模板名（如 'wogg' | 'fishcloud'）或外置 JS 规则文件名 */
+  spiderTemplate?: string
+  /** 从 ext.site / ext.domains 解析出的多备用域名数组（主域名在前） */
+  sites?: string[]
+  /** 运行时最近一次连通成功的活跃域名 */
+  activeSite?: string
 }
 
 export interface HtmlRules {
@@ -93,6 +111,18 @@ export interface ParseResult {
   ms: number
   attempts: ParseAttempt[]
   error?: string
+  /** 内部流令牌（用于外部播放器或本地代理安全换取带请求头的原画地址，不暴露 Cookie） */
+  streamToken?: string
+  /** 本地代理播放地址（自动注入 Cookie/Referer/UA，供内嵌播放器播放原画） */
+  proxyUrl?: string
+  /** 网盘官方转码流地址（m3u8/mp4，适合内嵌播放 4K MKV/HEVC） */
+  transcodeUrl?: string
+  /** 原始文件格式，如 'mkv' | 'mp4' | 'm3u8' */
+  format?: string
+  fileName?: string
+  fileSize?: number
+  provider?: NetdiskProviderId
+  subtitles?: SubtitleTrack[]
 }
 
 export interface ParseTestResult {
@@ -193,8 +223,11 @@ export interface Vod {
 
 export interface Episode {
   name: string
+  /** 网盘剧集使用内部协议 netdisk://<provider>/<shareId>/<fileId>?... */
   url: string
   index: number
+  size?: number
+  provider?: NetdiskProviderId
 }
 
 export interface Line {
@@ -202,9 +235,18 @@ export interface Line {
   episodes: Episode[]
 }
 
+export interface NetdiskShareNotice {
+  provider: NetdiskProviderId
+  shareUrl: string
+  reason: 'unauthenticated' | 'expired' | 'unsupported' | 'error'
+  message: string
+}
+
 export interface VodDetail extends Vod {
   vod_content: string
   lines: Line[]
+  /** 详情页中未登录、失效或未适配的网盘分享提示 */
+  netdiskNotices?: NetdiskShareNotice[]
 }
 
 export interface Category {
@@ -346,6 +388,49 @@ export interface LibrarySnapshot {
   history: HistoryGroup[]
 }
 
+export interface NetdiskSettings {
+  /** 网盘内临时转存目录名，默认 'TVBoxDesktop_Cache' */
+  cacheDirName: string
+  /** 最多保留最近转存文件数，超出自动 FIFO 清理（默认 10） */
+  maxCacheFiles: number
+  /** 退出应用时自动清理临时转存文件（默认 true） */
+  cleanOnQuit: boolean
+  /** 内嵌播放遇到 MKV/HEVC 时优先使用网盘转码流（默认 true） */
+  preferTranscodeEmbedded: boolean
+}
+
+export interface NetdiskAccountStatus {
+  provider: NetdiskProviderId
+  name: string
+  supported: boolean
+  loggedIn: boolean
+  expired?: boolean
+  nickname?: string
+  usedBytes?: number
+  totalBytes?: number
+  vipType?: string
+  /** 脱敏提示，如 "Cookie (...8a3f)"，绝不返回明文凭证 */
+  credentialHint?: string
+  cacheDirName: string
+  cacheFileCount: number
+  checkedAt?: number
+  error?: string
+}
+
+export interface QrLoginSession {
+  sessionId: string
+  provider: NetdiskProviderId
+  qrUrl: string
+  qrImageDataUrl: string
+  expiresAt: number
+}
+
+export interface QrPollResult {
+  status: 'pending' | 'scanned' | 'confirmed' | 'expired' | 'error'
+  message?: string
+  account?: NetdiskAccountStatus
+}
+
 export interface AppSettings {
   /** 聚合搜索并发数 */
   concurrency: number
@@ -361,6 +446,8 @@ export interface AppSettings {
   window: { width: number; height: number }
   /** AI 剧情总结（DeepSeek） */
   ai: AiSettings
+  /** 网盘缓存与 4K 播放策略 */
+  netdisk: NetdiskSettings
 }
 
 export interface AiSettings {

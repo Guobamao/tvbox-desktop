@@ -62,7 +62,21 @@ export const IPC = {
 
   aiSummary: 'ai:summary',
   /** 带上从播放器里抽出来的画面，让模型真的看一遍 */
-  aiSummaryVisual: 'ai:summary-visual'
+  aiSummaryVisual: 'ai:summary-visual',
+
+  netdiskList: 'netdisk:list',
+  netdiskCheck: 'netdisk:check',
+  netdiskQrStart: 'netdisk:qr-start',
+  netdiskQrPoll: 'netdisk:qr-poll',
+  netdiskQrCancel: 'netdisk:qr-cancel',
+  netdiskSetCredential: 'netdisk:set-credential',
+  netdiskLogout: 'netdisk:logout',
+  netdiskCleanCache: 'netdisk:clean-cache',
+  netdiskCopyConfig: 'netdisk:copy-config',
+  netdiskExportConfig: 'netdisk:export-config',
+  netdiskImportConfig: 'netdisk:import-config',
+
+  spiderReloadJs: 'spider:reload-js'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
