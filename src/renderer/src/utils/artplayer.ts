@@ -8,8 +8,15 @@ import { isHls } from '@/utils/media'
  * 最容易踩的坑写在下面 createArt 里。
  */
 
+function formatSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s'
+  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`
+  if (bytesPerSec >= 1024) return `${Math.round(bytesPerSec / 1024)} KB/s`
+  return `${Math.round(bytesPerSec)} B/s`
+}
+
 /** 给 hls.js 的分片请求带上 Referer：不少 CDN 会校验来源 */
-function makeM3u8Loader(referer?: string) {
+function makeM3u8Loader(referer?: string, onSpeed?: (bytesPerSec: number) => void) {
   return function playM3u8(video: HTMLVideoElement, url: string, art: Artplayer): void {
     const host = art as Artplayer & { hls?: Hls }
     if (host.hls) {
@@ -62,6 +69,14 @@ function makeM3u8Loader(referer?: string) {
         if (best > 0) hls.nextLevel = best
       })
 
+      hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+        if (!onSpeed) return
+        const stats = data.frag?.stats
+        const bytes = stats?.loaded || stats?.total || 0
+        const ms = Math.max(1, (stats?.loading?.end || performance.now()) - (stats?.loading?.start || 0))
+        if (bytes > 0) onSpeed((bytes * 1000) / ms)
+      })
+
       let recovered = 0
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return
@@ -105,12 +120,41 @@ export interface ArtOptions {
 export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   const hls = isHls(opts.url)
   const firstSub = opts.subtitles?.[0]
+  let lastHlsSpeedAt = 0
+  let setSpeedText: ((bps: number) => void) | null = null
+
+  const hudBaseStyle: Partial<CSSStyleDeclaration> = {
+    position: 'absolute',
+    top: '12px',
+    padding: '3px 8px',
+    borderRadius: '4px',
+    background: 'rgba(0, 0, 0, 0.55)',
+    color: '#fff',
+    fontSize: '12px',
+    lineHeight: '1.4',
+    fontVariantNumeric: 'tabular-nums',
+    pointerEvents: 'none',
+    userSelect: 'none',
+    zIndex: '40',
+    transition: 'opacity 0.2s ease'
+  }
+
   const art = new Artplayer({
     container: el,
     url: opts.url,
     // type / customType / poster / subtitle 都只在有值时才传，避免 Artplayer 校验抛错。
     ...(opts.poster ? { poster: opts.poster } : {}),
-    ...(hls ? { type: 'm3u8' as const, customType: { m3u8: makeM3u8Loader(opts.referer) } } : {}),
+    ...(hls
+      ? {
+          type: 'm3u8' as const,
+          customType: {
+            m3u8: makeM3u8Loader(opts.referer, (bps) => {
+              lastHlsSpeedAt = Date.now()
+              setSpeedText?.(bps)
+            })
+          }
+        }
+      : {}),
     ...(firstSub
       ? {
           subtitle: {
@@ -121,6 +165,18 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
           }
         }
       : {}),
+    layers: [
+      {
+        name: 'hud-resolution',
+        html: '',
+        style: { ...hudBaseStyle, left: '12px', display: 'none' }
+      },
+      {
+        name: 'hud-speed',
+        html: '0 KB/s',
+        style: { ...hudBaseStyle, right: '12px' }
+      }
+    ],
     autoplay: true,
     volume: 0.8,
     pip: true,
@@ -136,6 +192,71 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     lang: 'zh-CN',
     moreVideoAttr: opts.referer ? { crossOrigin: 'anonymous' } : {}
   })
+
+  const resEl = art.layers['hud-resolution'] as HTMLElement | undefined
+  const speedEl = art.layers['hud-speed'] as HTMLElement | undefined
+
+  setSpeedText = (bps: number): void => {
+    if (speedEl) speedEl.textContent = formatSpeed(bps)
+  }
+
+  const syncControlVisible = (show: boolean): void => {
+    const opacity = show ? '1' : '0'
+    if (resEl) resEl.style.opacity = opacity
+    if (speedEl) speedEl.style.opacity = opacity
+  }
+  art.on('control', syncControlVisible)
+  syncControlVisible(art.controls.show)
+
+  const updateResolution = (): void => {
+    if (!resEl || !art.video) return
+    const w = art.video.videoWidth
+    const h = art.video.videoHeight
+    if (w > 0 && h > 0) {
+      resEl.textContent = `${w}×${h}`
+      resEl.style.display = 'block'
+    }
+  }
+  art.on('video:loadedmetadata', updateResolution)
+  art.on('video:resize', updateResolution)
+  art.on('video:canplay', updateResolution)
+
+  // 下载速率采样：本地代理走 /stats/<token> 实时字节差；HLS 由 FRAG_LOADED 推送并在空闲后归零
+  const proxyMatch = /^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(opts.url)
+  let speedTimer: ReturnType<typeof setInterval> | null = null
+  if (proxyMatch) {
+    const statsUrl = `${proxyMatch[1]}/stats/${proxyMatch[2]}`
+    let prevBytes = 0
+    let prevAt = Date.now()
+    speedTimer = setInterval(() => {
+      void fetch(statsUrl, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { bytes?: number } | null) => {
+          if (!data || typeof data.bytes !== 'number') return
+          const now = Date.now()
+          const dt = Math.max(0.2, (now - prevAt) / 1000)
+          const delta = Math.max(0, data.bytes - prevBytes)
+          prevBytes = data.bytes
+          prevAt = now
+          setSpeedText?.(delta / dt)
+        })
+        .catch(() => undefined)
+    }, 1000)
+  } else if (hls) {
+    speedTimer = setInterval(() => {
+      if (lastHlsSpeedAt > 0 && Date.now() - lastHlsSpeedAt > 3500) {
+        setSpeedText?.(0)
+      }
+    }, 1000)
+  }
+
+  art.on('destroy', () => {
+    if (speedTimer) {
+      clearInterval(speedTimer)
+      speedTimer = null
+    }
+  })
+
   if (opts.onVideoNoFrame) {
     art.on('video:loadedmetadata', () => {
       if (art.video && art.video.videoWidth === 0) {

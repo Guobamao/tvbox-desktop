@@ -4,8 +4,8 @@ import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
 import { detailKey, libraryKey, toFavoriteInput, useApp } from '@/store/useApp'
-import { formatBytes } from '@/utils/format'
-import { pickPlayableLine } from '@/utils/media'
+import { formatBytes, formatClock } from '@/utils/format'
+import { matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
 
 /** 从列表页/收藏/历史里先凑出来的一份「已知信息」，用来把详情页的头几秒填满 */
 interface PreviewInfo {
@@ -109,6 +109,30 @@ export function Detail(): JSX.Element {
     () => (line ? (reversed ? [...line.episodes].reverse() : line.episodes) : []),
     [line, reversed]
   )
+
+  /** 当前影片在观看历史中的最近记录，用于「继续播放」直达上次线路与集数 */
+  const resumeInfo = useMemo(() => {
+    if (!detail?.lines.length) return null
+    for (const g of history) {
+      const hit = g.items.find((i) => i.siteKey === siteKey && i.vodId === vodId)
+      if (!hit) continue
+      const targetLineIdx =
+        hit.lineIndex >= 0 && hit.lineIndex < detail.lines.length ? hit.lineIndex : lineIndex
+      const targetLine = detail.lines[targetLineIdx]
+      if (!targetLine?.episodes.length) continue
+      const epMatch = hit.epName
+        ? matchEpisodeIndex(targetLine.episodes, hit.epName, hit.epIndex)
+        : { index: Math.max(0, Math.min(hit.epIndex, targetLine.episodes.length - 1)), matched: true }
+      const targetEp = targetLine.episodes[epMatch.index]
+      return {
+        lineIndex: targetLineIdx,
+        epIndex: epMatch.index,
+        epName: targetEp?.name || hit.epName,
+        position: hit.position
+      }
+    }
+    return null
+  }, [history, detail, siteKey, vodId, lineIndex])
 
   if (loading && !detail) {
     return (
@@ -248,9 +272,14 @@ export function Detail(): JSX.Element {
             <div className="detail-actions">
               <Link
                 className="btn btn-primary"
-                to={`/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/0`}
+                to={`/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${
+                  resumeInfo ? resumeInfo.lineIndex : lineIndex
+                }/${resumeInfo ? resumeInfo.epIndex : 0}`}
               >
-                <Icon name="play" size={15} /> 立即播放
+                <Icon name="play" size={15} />{' '}
+                {resumeInfo
+                  ? `继续播放 · ${resumeInfo.epName}${resumeInfo.position > 5 ? ` ${formatClock(resumeInfo.position)}` : ''}`
+                  : '立即播放'}
               </Link>
               <button
                 type="button"

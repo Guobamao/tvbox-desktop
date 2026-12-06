@@ -40,6 +40,8 @@ export interface StreamEntry {
   totalSize?: number
   probePromise?: Promise<void>
   prefetcher?: ChunkPrefetcher
+  /** 累计从上游拉取到的字节数，供播放器右上角实时计算下载速率 */
+  bytesDownloaded?: number
 }
 
 const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000
@@ -189,7 +191,10 @@ function fetchRangeBuffer(
         }
         if (hop > 0) entry.resolvedUrl = urlStr
         const chunks: Buffer[] = []
-        upRes.on('data', (c: Buffer) => chunks.push(c))
+        upRes.on('data', (c: Buffer) => {
+          entry.bytesDownloaded = (entry.bytesDownloaded ?? 0) + c.length
+          chunks.push(c)
+        })
         upRes.on('end', () => resolve(Buffer.concat(chunks)))
         upRes.on('error', (err) => retry(err))
       }
@@ -620,6 +625,25 @@ async function handleProxyRequestAsync(
   clientRes: ServerResponse
 ): Promise<void> {
   const rawPath = (clientReq.url ?? '').split('?')[0]
+  const statsMatch = /^\/stats\/([a-f0-9]{16,64})$/i.exec(rawPath)
+  if (statsMatch) {
+    const statEntry = getStreamEntry(statsMatch[1])
+    if (!statEntry) {
+      clientRes.writeHead(404, {
+        'access-control-allow-origin': '*',
+        'content-type': 'application/json; charset=utf-8'
+      })
+      clientRes.end('{"bytes":0}')
+      return
+    }
+    clientRes.writeHead(200, {
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store',
+      'content-type': 'application/json; charset=utf-8'
+    })
+    clientRes.end(JSON.stringify({ bytes: statEntry.bytesDownloaded ?? 0 }))
+    return
+  }
   const m = /^\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(rawPath)
   if (!m) {
     clientRes.writeHead(404, {
@@ -825,6 +849,9 @@ function pipeUpstream(
         clientRes.end()
         return
       }
+      upRes.on('data', (c: Buffer) => {
+        opts.entry.bytesDownloaded = (opts.entry.bytesDownloaded ?? 0) + c.length
+      })
       upRes.pipe(clientRes)
     }
   )

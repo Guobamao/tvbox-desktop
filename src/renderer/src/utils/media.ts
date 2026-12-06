@@ -1,4 +1,4 @@
-import type { Line } from '@shared/types'
+import type { Episode, Line } from '@shared/types'
 
 /** 看起来像视频直链的地址；不是直链的大概率得走解析接口或网盘取链 */
 export function isDirectMedia(url: string): boolean {
@@ -37,4 +37,58 @@ export function pickPlayableLine(lines: Line[]): number {
     (l) => l.episodes.length > 0 && (isDirectMedia(l.episodes[0].url) || isNetdiskUri(l.episodes[0].url))
   )
   return index >= 0 ? index : 0
+}
+
+function stripEpisodeNoise(name: string): string {
+  return (name ?? '')
+    .replace(/^\s*\[[^\]]*(?:GB|MB|KB|TB|B)\]\s*/i, '')
+    .replace(/\b(?:2160p|1080p|720p|480p|4K|8K|HDR10?\+?|DV|DoVi|HEVC|H\.?26[45]|x26[45]|10bit|60fps|30fps|WEB-?DL|BluRay|DDP?\d\.\d|AAC|FLAC|AC3)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 从剧集显示名提取集号（如 `[1.1 GB] E219` / `[528 MB] 01 4K` / `第219集`） */
+export function extractEpisodeNumber(name: string): number | null {
+  const cleaned = stripEpisodeNoise(name)
+  if (!cleaned) return null
+  const m =
+    /S\d{1,2}\s*E(\d{1,4})/i.exec(cleaned) ??
+    /(?:^|[\s._-])(?:EP?|第)\s*(\d{1,4})(?:\s*[集话話期])?(?=$|[\s._-])/i.exec(cleaned) ??
+    /第\s*(\d{1,4})\s*[集话話期]/i.exec(cleaned)
+  if (m) {
+    const n = Number(m[1])
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  const plain = /(?:^|[\s._-])(\d{1,4})(?=$|[\s._-])/.exec(cleaned)
+  if (plain) {
+    const n = Number(plain[1])
+    if (Number.isFinite(n) && n > 0 && !(n >= 1900 && n <= 2099)) return n
+  }
+  return null
+}
+
+/**
+ * 在目标线路剧集列表中按集号/归一化集名查找与当前集对应的下标。
+ * 找不到时回退到最接近 fallbackIndex 的合法下标并标记 matched=false。
+ */
+export function matchEpisodeIndex(
+  episodes: Episode[],
+  currentName: string,
+  fallbackIndex: number
+): { index: number; matched: boolean } {
+  if (!episodes.length) return { index: 0, matched: false }
+  const curNum = extractEpisodeNumber(currentName)
+  if (curNum !== null) {
+    const hit = episodes.findIndex((e) => extractEpisodeNumber(e.name) === curNum)
+    if (hit >= 0) return { index: hit, matched: true }
+  }
+  const curNorm = stripEpisodeNoise(currentName).toLowerCase()
+  if (curNorm) {
+    const hit = episodes.findIndex((e) => stripEpisodeNoise(e.name).toLowerCase() === curNorm)
+    if (hit >= 0) return { index: hit, matched: true }
+  }
+  return {
+    index: Math.max(0, Math.min(fallbackIndex, episodes.length - 1)),
+    matched: false
+  }
 }
