@@ -33,7 +33,6 @@ export type IconName =
   | 'screen-off'
   | 'monitor'
   | 'grid'
-  | 'sparkle'
   | 'cloud'
   | 'qrcode'
 
@@ -166,13 +165,6 @@ const PATHS: Record<IconName, JSX.Element> = {
     <>
       <rect x="2.5" y="4" width="19" height="13" rx="2" />
       <path d="M8.5 21h7M12 17v4" />
-    </>
-  ),
-  // AI 相关：一颗四角星，和别的线性图标一个粗细
-  sparkle: (
-    <>
-      <path d="M11 3.2 12.8 8.7 18.3 10.5 12.8 12.3 11 17.8 9.2 12.3 3.7 10.5 9.2 8.7z" />
-      <path d="M17.6 14.6 18.5 17.2 21.1 18.1 18.5 19 17.6 21.6 16.7 19 14.1 18.1 16.7 17.2z" />
     </>
   ),
   cloud: (

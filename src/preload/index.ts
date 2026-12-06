@@ -1,9 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
 import type {
-  AiFrame,
-  AiSummaryInput,
-  AiSummaryResult,
   AppInfo,
   AppSettings,
   CategoryBucket,
@@ -151,14 +148,6 @@ const api = {
     }): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseAdd, input),
     remove: (url: string): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseRemove, url),
     resetStats: (): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseResetStats)
-  },
-
-  ai: {
-    summarize: (input: AiSummaryInput): Promise<AiSummaryResult> =>
-      ipcRenderer.invoke(IPC.aiSummary, input),
-    /** frames 是渲染进程从 <video> 抽的帧，走 IPC 传给主进程拼成多模态请求 */
-    summarizeVisual: (input: AiSummaryInput, frames: AiFrame[]): Promise<AiSummaryResult> =>
-      ipcRenderer.invoke(IPC.aiSummaryVisual, input, frames)
   },
 
   netdisk: {

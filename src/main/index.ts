@@ -3,8 +3,6 @@ import { copyFileSync, existsSync, mkdirSync, promises as fsp } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/ipc'
 import type {
-  AiFrame,
-  AiSummaryInput,
   AppInfo,
   FavoriteItem,
   HistoryItem,
@@ -13,7 +11,6 @@ import type {
   SearchResponse
 } from '@shared/types'
 import { getVodDetail } from './services/detail'
-import { summarizeEpisode, summarizeEpisodeVisual } from './services/ai'
 import { browseCategory, clearCategoryCache, listCategories } from './services/category'
 import { clearHomeCache, listHomeSections } from './services/home'
 import { clearLiveCache, loadLive } from './services/live'
@@ -303,11 +300,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.parseResetStats, () => resetParseStats())
 
   ipcMain.handle(IPC.homeSections, (_e, force?: boolean) => listHomeSections(force === true))
-
-  ipcMain.handle(IPC.aiSummary, (_e, input: AiSummaryInput) => summarizeEpisode(input))
-  ipcMain.handle(IPC.aiSummaryVisual, (_e, input: AiSummaryInput, frames: AiFrame[]) =>
-    summarizeEpisodeVisual(input, frames)
-  )
 
   ipcMain.handle(IPC.netdiskList, () => listNetdiskAccounts())
   ipcMain.handle(IPC.netdiskCheck, (_e, provider?: NetdiskProviderId) =>

@@ -444,55 +444,8 @@ export interface AppSettings {
   filterCommentary: boolean
   externalPlayer: ExternalPlayerConfig
   window: { width: number; height: number }
-  /** AI 剧情总结（DeepSeek） */
-  ai: AiSettings
   /** 网盘缓存与 4K 播放策略 */
   netdisk: NetdiskSettings
-}
-
-export interface AiSettings {
-  /** DeepSeek API Key。只存在本机 data/settings.json 里，不进代码、不上传 */
-  apiKey: string
-  /** 模型名。截至写这段时可用的是 deepseek-flash / deepseek-v4-pro */
-  model: string
-  /** 接口地址，留空就用官方 https://api.deepseek.com */
-  baseUrl: string
-}
-
-/** 送给模型的一集资料。站点只提供整部剧的信息，没有分集字幕 */
-export interface AiSummaryInput {
-  vodName: string
-  typeName?: string
-  year?: string
-  area?: string
-  actor?: string
-  director?: string
-  score?: string
-  remarks?: string
-  /** 整部剧的简介 vod_content */
-  content?: string
-  epName: string
-  /** 从 0 开始的集号 */
-  epIndex: number
-  epTotal: number
-  lineName?: string
-}
-
-export interface AiSummaryResult {
-  text: string
-  model: string
-  ms: number
-  usage?: { prompt: number; completion: number; total: number }
-}
-
-/**
- * 从正在播的 <video> 上抽的一帧。b64 是裸 base64（不带 data: 前缀），
- * 渲染进程抓帧后经 IPC 传给主进程拼成 image_url。
- */
-export interface AiFrame {
-  /** 这一帧在片中的时间点（秒） */
-  t: number
-  b64: string
 }
 
 export interface AppInfo {

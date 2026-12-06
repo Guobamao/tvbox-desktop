@@ -60,10 +60,6 @@ export const IPC = {
   /** 首页内容位。force=true 时忽略缓存重新拉一遍 */
   homeSections: 'home:sections',
 
-  aiSummary: 'ai:summary',
-  /** 带上从播放器里抽出来的画面，让模型真的看一遍 */
-  aiSummaryVisual: 'ai:summary-visual',
-
   netdiskList: 'netdisk:list',
   netdiskCheck: 'netdisk:check',
   netdiskQrStart: 'netdisk:qr-start',
