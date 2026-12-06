@@ -24,7 +24,7 @@ export function TopBar(): JSX.Element {
   function submit(): void {
     const wd = keyword.trim()
     if (!wd) return
-    navigate(`/search?wd=${encodeURIComponent(wd)}`)
+    navigate(`/search?wd=${encodeURIComponent(wd)}`, { state: { forceSearch: Date.now() } })
   }
 
   return (

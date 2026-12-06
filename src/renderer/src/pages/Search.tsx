@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/icons'
@@ -7,8 +7,17 @@ import { mergeResults, useApp } from '@/store/useApp'
 import { normalizeName } from '@/utils/normalize'
 import type { CategoryBucket } from '@shared/types'
 
+/** 跨详情页往返保留搜索页筛选、滚动位置与已处理的强制刷新标记 */
+const savedSearchUi = {
+  wd: '',
+  siteFilter: null as string | null,
+  scrollTop: 0,
+  handledForce: 0
+}
+
 export function Search(): JSX.Element {
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const sites = useApp((s) => s.sites)
   const search = useApp((s) => s.search)
   const runSearch = useApp((s) => s.runSearch)
@@ -24,23 +33,66 @@ export function Search(): JSX.Element {
   const updateSettings = useApp((s) => s.updateSettings)
 
   const wdParam = params.get('wd') ?? ''
-  const [siteFilter, setSiteFilter] = useState<string | null>(null)
-  /** 已经发起过的关键词，避免 URL 变化重复触发 */
-  const lastRun = useRef('')
+  const forceToken = (location.state as { forceSearch?: number } | null)?.forceSearch ?? 0
+  const [siteFilter, setSiteFilter] = useState<string | null>(() =>
+    savedSearchUi.wd === wdParam ? savedSearchUi.siteFilter : null
+  )
 
   const usable = useMemo(
     () => sites.filter((s) => s.enabled && s.searchable && !s.unsupported),
     [sites]
   )
 
-  // 顶部搜索框进来时自动开搜；没有关键词时进分类目录
+  // 同步当前站点筛选，便于从详情页返回时恢复
+  useEffect(() => {
+    if (wdParam) {
+      savedSearchUi.wd = wdParam
+      savedSearchUi.siteFilter = siteFilter
+    }
+  }, [wdParam, siteFilter])
+
+  // 顶部搜索框进来时自动开搜；从详情页返回相同关键词且已有缓存结果时直接复用，不重搜
   useEffect(() => {
     if (!wdParam || !usable.length) return
-    if (lastRun.current === wdParam) return
-    lastRun.current = wdParam
-    setSiteFilter(null)
-    void runSearch(wdParam)
-  }, [wdParam, usable.length, runSearch])
+    const isForced = forceToken > 0 && forceToken !== savedSearchUi.handledForce
+    const cur = useApp.getState().search
+    const hasReusableCache = cur.wd === wdParam && (cur.running || cur.results.length > 0)
+
+    if (isForced || !hasReusableCache) {
+      if (isForced) savedSearchUi.handledForce = forceToken
+      savedSearchUi.wd = wdParam
+      savedSearchUi.siteFilter = null
+      savedSearchUi.scrollTop = 0
+      setSiteFilter(null)
+      document.querySelector('.app-content')?.scrollTo({ top: 0 })
+      void runSearch(wdParam)
+    } else {
+      savedSearchUi.wd = wdParam
+      setSiteFilter(savedSearchUi.siteFilter)
+      const targetTop = savedSearchUi.scrollTop
+      if (targetTop > 0) {
+        requestAnimationFrame(() => {
+          const container = document.querySelector('.app-content')
+          if (container) container.scrollTop = targetTop
+        })
+      }
+    }
+  }, [wdParam, usable.length, forceToken, runSearch])
+
+  // 记录搜索结果页滚动位置，返回时可回到原位
+  useEffect(() => {
+    if (!wdParam) return
+    const container = document.querySelector('.app-content')
+    if (!container) return
+    const onScroll = (): void => {
+      savedSearchUi.scrollTop = container.scrollTop
+    }
+    container.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      savedSearchUi.scrollTop = container.scrollTop
+      container.removeEventListener('scroll', onScroll)
+    }
+  }, [wdParam])
 
   // 目录是懒加载的：第一次进没有关键词的页面时拉一次，之后复用
   useEffect(() => {
@@ -55,7 +107,9 @@ export function Search(): JSX.Element {
     const previous = hadWd.current
     hadWd.current = wdParam
     if (wdParam || !previous) return
-    lastRun.current = ''
+    savedSearchUi.wd = ''
+    savedSearchUi.siteFilter = null
+    savedSearchUi.scrollTop = 0
     clearSearch()
     setSiteFilter(null)
   }, [wdParam, clearSearch])
@@ -122,10 +176,22 @@ export function Search(): JSX.Element {
   const hitCount = okSites.reduce((sum, r) => sum + r.list.length, 0)
 
   function clearResults(): void {
-    lastRun.current = ''
+    savedSearchUi.wd = ''
+    savedSearchUi.siteFilter = null
+    savedSearchUi.scrollTop = 0
     clearSearch()
     clearBrowse()
     setParams({}, { replace: true })
+  }
+
+  function refreshSearch(): void {
+    if (!wdParam || !usable.length) return
+    savedSearchUi.wd = wdParam
+    savedSearchUi.siteFilter = null
+    savedSearchUi.scrollTop = 0
+    setSiteFilter(null)
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+    void runSearch(wdParam)
   }
 
   const busy = isBrowsing ? browse.running : search.running
@@ -182,6 +248,16 @@ export function Search(): JSX.Element {
               <span className="spin" />
               正在搜索 {search.done}/{progressTotal}
             </span>
+          ) : null}
+          {!isBrowsing ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={search.running}
+              onClick={refreshSearch}
+            >
+              <Icon name="refresh" size={13} /> 重新搜索
+            </button>
           ) : null}
           {!isBrowsing || browse.bucket ? (
             <button type="button" className="btn btn-sm" onClick={clearResults}>
