@@ -33,14 +33,14 @@ export interface SourcePreset {
 
 const NETDISK_4K_TEMPLATE: SourcePreset = {
   id: 'netdisk-4k',
-  name: '4K 网盘蜘蛛源模板（玩偶 / 木偶 / 多多 / 花卷 / 虎斑 / 傻样 / 八零）',
-  desc: '原生 TypeScript 蜘蛛模板，支持多备用域名自动故障切换与夸克/UC/阿里/百度网盘 4K 原画及转码播放。使用前请在「网盘账号」页扫码登录对应网盘。',
-  siteCount: 7,
+  name: '内置影视源',
+  desc: '内置 7 个 4K 网盘源（需在「网盘账号」页扫码登录）与 5 个免登录直连 m3u8 源，支持多备用域名自动故障切换。',
+  siteCount: 12,
   liveCount: 0,
   config: {
     format: 'tvbox-desktop/1',
-    name: '4K 网盘蜘蛛源模板',
-    note: '原生网盘蜘蛛配置示例。每个站点可在 ext.site 中配置多个备用域名，主域名不可达时自动切换；若上游站更换域名，可在配置源中修改 ext.site 或在 data/spiders/ 放入外置 JS 规则热更新。',
+    name: '内置影视源',
+    note: '内置 4K 网盘蜘蛛源与免登录直连采集源。网盘站可在 ext.site 中配置多个备用域名自动切换；直连站无需登录网盘即可播放。',
     sites: [
       {
         key: 'wogg_4k',
@@ -158,6 +158,51 @@ const NETDISK_4K_TEMPLATE: SourcePreset = {
             'https://ogkk.nxog.eu.org'
           ]
         }
+      },
+      {
+        key: 'ffzy_direct',
+        name: '非凡直连',
+        type: 3,
+        api: 'https://api.ffzyapi.com/api.php/provide/vod',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1
+      },
+      {
+        key: 'modu_direct',
+        name: '魔都直连',
+        type: 3,
+        api: 'https://caiji.moduapi.cc/api.php/provide/vod',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1
+      },
+      {
+        key: 'uku_direct',
+        name: 'U酷直连',
+        type: 3,
+        api: 'https://api.ukuapi88.com/api.php/provide/vod',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1
+      },
+      {
+        key: 'hongniu_direct',
+        name: '红牛直连',
+        type: 3,
+        api: 'https://www.hongniuzy2.com/api.php/provide/vod',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1
+      },
+      {
+        key: 'haohua_direct',
+        name: '豪华直连',
+        type: 3,
+        api: 'https://hhzyapi.com/api.php/provide/vod',
+        searchable: 1,
+        quickSearch: 1,
+        filterable: 1
       }
     ],
     lives: [],

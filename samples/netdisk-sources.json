@@ -1,7 +1,7 @@
 {
   "format": "tvbox-desktop/1",
-  "name": "4K 网盘蜘蛛源示例配置",
-  "note": "原生支持公开 4K 网盘站（玩偶 / 木偶 / 多多 / 花卷 / 虎斑 / 傻样 / 八零），支持 ext.site 多备用域名自动故障切换与 TVBox 标准 type:3 + csp_* 写法。",
+  "name": "内置影视源",
+  "note": "内置 7 个 4K 网盘源（玩偶 / 木偶 / 多多 / 花卷 / 虎斑 / 傻样 / 八零）与 5 个免登录直连 m3u8 源（非凡 / 魔都 / U酷 / 红牛 / 豪华）。",
   "sites": [
     {
       "key": "wogg_4k",
@@ -113,6 +113,51 @@
           "https://ogkk.nxog.eu.org"
         ]
       }
+    },
+    {
+      "key": "ffzy_direct",
+      "name": "非凡直连",
+      "type": 3,
+      "api": "https://api.ffzyapi.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "modu_direct",
+      "name": "魔都直连",
+      "type": 3,
+      "api": "https://caiji.moduapi.cc/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "uku_direct",
+      "name": "U酷直连",
+      "type": 3,
+      "api": "https://api.ukuapi88.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "hongniu_direct",
+      "name": "红牛直连",
+      "type": 3,
+      "api": "https://www.hongniuzy2.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "haohua_direct",
+      "name": "豪华直连",
+      "type": 3,
+      "api": "https://hhzyapi.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
     }
   ],
   "lives": [],
