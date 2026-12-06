@@ -1,323 +1,516 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
-import { SITE_TYPE_LABEL } from '@shared/siteLabels'
+import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { VodCard } from '@/components/VodCard'
-import { useApp } from '@/store/useApp'
-import { relativeTime, watchPercent } from '@/utils/format'
 import { Icon } from '@/components/icons'
+import { mergeResults, useApp } from '@/store/useApp'
+import { relativeTime, watchPercent } from '@/utils/format'
+import { normalizeName } from '@/utils/normalize'
+
+/** 跨详情页往返保留首页滚动位置 */
+let savedHomeScroll = 0
 
 export function Home(): JSX.Element {
-  const sources = useApp((s) => s.sources)
   const sites = useApp((s) => s.sites)
   const history = useApp((s) => s.history)
   const home = useApp((s) => s.home)
   const homeLoading = useApp((s) => s.homeLoading)
   const homeLoaded = useApp((s) => s.homeLoaded)
   const loadHome = useApp((s) => s.loadHome)
-  const syncAll = useApp((s) => s.syncAll)
-  const syncing = useApp((s) => s.syncing)
+  const categories = useApp((s) => s.categories)
+  const categoriesLoading = useApp((s) => s.categoriesLoading)
+  const loadCategories = useApp((s) => s.loadCategories)
+  const browse = useApp((s) => s.browse)
+  const browseCategory = useApp((s) => s.browseCategory)
+  const browseMore = useApp((s) => s.browseMore)
+  const clearBrowse = useApp((s) => s.clearBrowse)
+  const settings = useApp((s) => s.settings)
+  const updateSettings = useApp((s) => s.updateSettings)
 
-  // 内容位要等站点列表就绪，所以不放进 init() 跟首屏一起等：
-  // 先把统计和「继续观看」画出来，内容位在后台拉，回来了再补上。
+  const filterCommentary = settings?.filterCommentary ?? true
+  const selectedKey = settings?.homeSites?.[0] ?? ''
+
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [switching, setSwitching] = useState(false)
+
+  const homeSupportedSites = useMemo(
+    () =>
+      sites.filter(
+        (s) =>
+          s.enabled &&
+          !s.unsupported &&
+          (s.type === 3 ||
+            s.type === 4 ||
+            s.type === 'netdisk_spider' ||
+            s.type === 'js_spider' ||
+            s.type === 't4')
+      ),
+    [sites]
+  )
+
+  const selectedSite = useMemo(
+    () => homeSupportedSites.find((s) => s.key === selectedKey) ?? null,
+    [homeSupportedSites, selectedKey]
+  )
+
+  // 仅在已选中有效首页来源时才拉取该站的推荐内容位与分类标签
   useEffect(() => {
+    if (!selectedSite) return
     if (!homeLoaded && !homeLoading) void loadHome()
-  }, [homeLoaded, homeLoading, loadHome])
+  }, [selectedSite, homeLoaded, homeLoading, loadHome])
 
-  const stats = useMemo(() => {
-    const usable = sites.filter((s) => s.enabled && !s.unsupported)
-    const searchable = usable.filter((s) => s.searchable)
-    const tested = sites.filter((s) => typeof s.health === 'number' && s.health >= 0)
-    const avg = tested.length
-      ? Math.round(tested.reduce((sum, s) => sum + (s.health ?? 0), 0) / tested.length)
-      : 0
-    return { usable: usable.length, searchable: searchable.length, avg, tested: tested.length }
-  }, [sites])
+  useEffect(() => {
+    if (!selectedSite) return
+    if (!categories.length && !categoriesLoading) void loadCategories()
+  }, [selectedSite, categories.length, categoriesLoading, loadCategories])
 
-  const lastSync = sources.reduce((max, s) => Math.max(max, s.lastSync), 0)
-  const busy = Object.keys(syncing).length > 0
+  // 返回首页时恢复上次滚动位置
+  useEffect(() => {
+    const container = document.querySelector('.app-content')
+    if (!container) return
+    if (savedHomeScroll > 0) {
+      const target = savedHomeScroll
+      requestAnimationFrame(() => {
+        container.scrollTop = target
+      })
+    }
+    const onScroll = (): void => {
+      savedHomeScroll = container.scrollTop
+    }
+    container.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      savedHomeScroll = container.scrollTop
+      container.removeEventListener('scroll', onScroll)
+    }
+  }, [])
+
+  const isCategory = Boolean(selectedSite && browse.bucket)
+
+  // 分类浏览翻页保序（避免下一页同片名合并后把老卡片顶乱）
+  const orderRef = useRef<{ key: string; map: Map<string, number>; seq: number }>({
+    key: '',
+    map: new Map(),
+    seq: 0
+  })
+  const orderKey = `${selectedKey}::${browse.bucket}::${browse.sub}`
+  const previousOrder =
+    isCategory && browse.page > 1 && orderRef.current.key === orderKey
+      ? orderRef.current.map
+      : undefined
+
+  const { merged, hidden } = useMemo(
+    () =>
+      isCategory
+        ? mergeResults(browse.results, { keyword: '', filterCommentary, previousOrder })
+        : { merged: [], hidden: 0 },
+    [isCategory, browse.results, filterCommentary, previousOrder]
+  )
+
+  useEffect(() => {
+    if (!isCategory) return
+    const order = orderRef.current
+    if (order.key !== orderKey || browse.page <= 1) {
+      order.key = orderKey
+      order.map = new Map()
+      order.seq = 0
+    }
+    for (const v of merged) {
+      const k = normalizeName(v.vod_name)
+      if (!order.map.has(k)) order.map.set(k, order.seq++)
+    }
+  }, [isCategory, merged, orderKey, browse.page])
+
+  // 分类浏览向下滚动自动加载
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const [atBottom, setAtBottom] = useState(false)
+  const sentinelVisible = isCategory && !browse.running
+  const canLoadMore =
+    sentinelVisible && !browse.error && browse.page < browse.pageCount && !browse.running
+
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      (entries) => setAtBottom(entries.some((e) => e.isIntersecting)),
+      { rootMargin: '500px 0px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [sentinelVisible, browse.bucket, browse.sub])
+
+  useEffect(() => {
+    if (!atBottom || !canLoadMore || browse.loadingMore) return
+    void browseMore()
+  }, [atBottom, canLoadMore, browse.loadingMore, browse.page, browseMore])
+
+  const failedSites = useMemo(
+    () => (isCategory ? browse.results.filter((r) => !r.ok) : []),
+    [isCategory, browse.results]
+  )
+
+  function pickRecommend(): void {
+    clearBrowse()
+    savedHomeScroll = 0
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+  }
+
+  function pickCategory(name: string): void {
+    setPickerOpen(false)
+    savedHomeScroll = 0
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+    const bucket = categories.find((c) => c.name === name)
+    void browseCategory(name, bucket && bucket.subs.length > 1 ? bucket.subs[0].name : '')
+  }
+
+  /** 点选即切首页数据源（参考安卓 TVBox：同步刷新推荐内容位与顶部大类标签） */
+  async function selectHomeSite(key: string): Promise<void> {
+    if (switching) return
+    setPickerOpen(false)
+    if (key === selectedKey) return
+    setSwitching(true)
+    clearBrowse()
+    savedHomeScroll = 0
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+    try {
+      await updateSettings({ homeSites: key ? [key] : [] })
+      await Promise.all([loadHome(true), loadCategories()])
+    } finally {
+      setSwitching(false)
+    }
+  }
+
+  const activeBucket = categories.find((c) => c.name === browse.bucket)
 
   return (
     <div className="page">
-      <div className="hero">
-        <h1 className="hero-title">TVBox Desktop</h1>
-        <p className="hero-sub">
-          纯白极简的 Windows 4K 影视聚合客户端 · 原生网盘蜘蛛引擎 · 夸克 / UC / 阿里 / 百度网盘扫码直连 ·
-          多备用域名故障切换 · 按需单集转存防爆盘 · 内嵌转码流与外部播放器 4K 原画硬解。
-        </p>
-        <div className="hero-actions">
-          <NavLink to="/netdisk" className="btn btn-primary">
-            网盘账号
-          </NavLink>
-          <NavLink to="/settings" className="btn">
-            管理配置源
-          </NavLink>
-          <NavLink to="/sites" className="btn">
-            管理影视源（{stats.usable}）
-          </NavLink>
-          <button type="button" className="btn" disabled={busy} onClick={() => void syncAll()}>
-            {busy ? <span className="spin" /> : <Icon name="refresh" size={15} />} 同步全部配置
+      <div className="home-top-bar">
+        <div className="chips home-cat-tabs">
+          {selectedSite ? (
+            <>
+              <button
+                type="button"
+                className={`chip ${!isCategory ? 'active' : ''}`}
+                onClick={pickRecommend}
+              >
+                推荐
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={`chip ${browse.bucket === c.name ? 'active' : ''}`}
+                  onClick={() => pickCategory(c.name)}
+                >
+                  {c.name}
+                </button>
+              ))}
+              {categoriesLoading && !categories.length ? (
+                <span className="text-3 fs-12 hstack" style={{ gap: 6, marginLeft: 4 }}>
+                  <span className="spin" /> 读取分类…
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <span className="fs-13 text-3">未选择首页内容位来源</span>
+          )}
+        </div>
+
+        <div className="home-top-actions">
+          <button
+            type="button"
+            className={`btn btn-sm ${pickerOpen ? 'btn-primary' : ''}`}
+            disabled={switching}
+            onClick={() => setPickerOpen((v) => !v)}
+          >
+            {switching ? <span className="spin" /> : <Icon name="layers" size={13} />}
+            {selectedSite ? selectedSite.name : '选择首页来源'}
           </button>
-          <button type="button" className="btn" disabled={homeLoading} onClick={() => void loadHome(true)}>
-            {homeLoading ? <span className="spin" /> : <Icon name="refresh" size={15} />} 刷新内容位
-          </button>
+
+          {selectedSite && !isCategory ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={homeLoading || switching}
+              onClick={() => void Promise.all([loadHome(true), loadCategories()])}
+            >
+              {homeLoading ? <span className="spin" /> : <Icon name="refresh" size={13} />} 刷新
+            </button>
+          ) : null}
+
+          {isCategory ? (
+            <>
+              <button
+                type="button"
+                className={`chip ${filterCommentary ? 'active' : ''}`}
+                title="隐藏「XX解说 / 一口气看完」这类和正片同名的二创短片"
+                onClick={() => void updateSettings({ filterCommentary: !filterCommentary })}
+              >
+                <Icon name="filter" size={13} /> 过滤解说
+                {hidden ? <span className="chip-count">{hidden}</span> : null}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={browse.running}
+                onClick={() => void browseCategory(browse.bucket, browse.sub)}
+              >
+                {browse.running ? <span className="spin" /> : <Icon name="refresh" size={13} />} 刷新
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 
-      <div className="stat-grid">
-        <div className="stat">
-          <div className="stat-label">配置源</div>
-          <div className="stat-value">
-            {sources.length}
-            <small>个 / 启用 {sources.filter((s) => s.enabled).length}</small>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">影视源总数</div>
-          <div className="stat-value">
-            {sites.length}
-            <small>个</small>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">可用影视源</div>
-          <div className="stat-value">
-            {stats.usable}
-            <small>其中可搜索 {stats.searchable}</small>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">平均响应</div>
-          <div className="stat-value" style={{ color: stats.avg ? 'var(--success)' : undefined }}>
-            {stats.avg || '—'}
-            <small>{stats.avg ? 'ms' : `已测 ${stats.tested} 个`}</small>
-          </div>
-        </div>
-      </div>
-
-      {history.length ? (
-        <div className="section">
-          <div className="section-head">
-            <div className="section-title">继续观看</div>
-            <div className="section-more">
-              <NavLink to="/library">全部记录 →</NavLink>
+      {pickerOpen ? (
+        <div className="panel home-source-picker">
+          <div className="home-source-picker-head">
+            <div>
+              <div className="fs-13" style={{ fontWeight: 600 }}>
+                选择首页内容位来源
+              </div>
+              <div className="fs-12 text-3">
+                点选任意影视源立即切换，首页推荐与顶部大类均来自所选站点。
+              </div>
             </div>
+            {selectedSite ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={switching}
+                onClick={() => void selectHomeSite('')}
+              >
+                取消选择
+              </button>
+            ) : null}
           </div>
-          <div className="continue-row">
-            {history.slice(0, 6).map((group) => {
-              const item = group.items[0]
-              const pct = watchPercent(item)
-              const to = `/play/${encodeURIComponent(item.siteKey)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`
+          <div className="chips" style={{ marginTop: 10 }}>
+            {homeSupportedSites.map((s) => {
+              const active = s.key === selectedKey
               return (
-                <Link className="continue-card" key={group.key} to={to}>
-                  <div className="continue-poster">
-                    <Poster src={item.pic ?? group.pic} name={group.name} />
-                    <span className="continue-play">
-                      <Icon name="play" size={16} />
-                    </span>
-                  </div>
-                  <div className="continue-body">
-                    <div className="continue-title truncate" title={group.name}>
-                      {group.name}
-                    </div>
-                    <div className="continue-sub truncate">
-                      {item.epName || `第 ${item.epIndex + 1} 集`} · {relativeTime(item.updatedAt)}
-                      {group.items.length > 1 ? ` · ${group.items.length} 个源` : ''}
-                    </div>
-                    {pct !== null ? (
-                      <div className="continue-bar" title={`已看 ${pct}%`}>
-                        <span style={{ width: `${pct}%` }} />
-                      </div>
-                    ) : null}
-                  </div>
-                </Link>
+                <button
+                  key={s.key}
+                  type="button"
+                  className={`chip ${active ? 'active' : ''}`}
+                  disabled={switching}
+                  onClick={() => void selectHomeSite(s.key)}
+                >
+                  {active ? <Icon name="check" size={12} /> : null}
+                  {s.name}
+                </button>
               )
             })}
+            {!homeSupportedSites.length ? (
+              <span className="fs-12 text-3">暂无可用影视源，请先到「影视源」页启用。</span>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      {home.length
-        ? home.map((section) => (
-            <div className="section" key={section.key}>
+      {!isCategory ? (
+        <>
+          {history.length ? (
+            <div className="section">
               <div className="section-head">
-                <div className="section-title">
-                  {section.title}
-                  {section.origin === 'default' ? (
-                    <span className="tag tag-outline" style={{ marginLeft: 8 }}>
-                      自动
-                    </span>
-                  ) : null}
-                </div>
+                <div className="section-title">继续观看</div>
                 <div className="section-more">
-                  {section.error ? (
-                    <span className="text-3" title={section.error}>
-                      {section.error}
-                    </span>
-                  ) : (
-                    <>
-                      <span className="text-3">{section.items.length} 条</span>
-                      <NavLink to="/search" style={{ marginLeft: 8 }}>
-                        去分类浏览 →
-                      </NavLink>
-                    </>
-                  )}
+                  <NavLink to="/library">全部记录 →</NavLink>
                 </div>
               </div>
-              {section.items.length ? (
-                <div className="home-row">
-                  {section.items.map((vod) => (
-                    <VodCard key={`${vod.siteKey}-${vod.vod_id}`} vod={vod} />
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ))
-        : null}
-
-      {homeLoading && !home.length ? (
-        <div className="section">
-          <div className="section-head">
-            <div className="section-title">正在读取各站点的最近更新…</div>
-            <div className="section-more">
-              <span className="text-3">第一次会慢一点</span>
-            </div>
-          </div>
-          <div className="home-row">
-            {Array.from({ length: 6 }, (_, i) => (
-              <div className="vod-card" key={i}>
-                <span className="skeleton sk-poster" />
-                <div className="vod-card-body">
-                  <span className="skeleton sk-line" />
-                  <span className="skeleton sk-line-short" />
-                </div>
+              <div className="continue-row">
+                {history.slice(0, 6).map((group) => {
+                  const item = group.items[0]
+                  const pct = watchPercent(item)
+                  const to = `/play/${encodeURIComponent(item.siteKey)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`
+                  return (
+                    <Link className="continue-card" key={group.key} to={to}>
+                      <div className="continue-poster">
+                        <Poster src={item.pic ?? group.pic} name={group.name} />
+                        <span className="continue-play">
+                          <Icon name="play" size={16} />
+                        </span>
+                      </div>
+                      <div className="continue-body">
+                        <div className="continue-title truncate" title={group.name}>
+                          {group.name}
+                        </div>
+                        <div className="continue-sub truncate">
+                          {item.epName || `第 ${item.epIndex + 1} 集`} · {relativeTime(item.updatedAt)}
+                          {group.items.length > 1 ? ` · ${group.items.length} 个源` : ''}
+                        </div>
+                        {pct !== null ? (
+                          <div className="continue-bar" title={`已看 ${pct}%`}>
+                            <span style={{ width: `${pct}%` }} />
+                          </div>
+                        ) : null}
+                      </div>
+                    </Link>
+                  )
+                })}
               </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
+            </div>
+          ) : null}
 
-      <div className="section">
-        <div className="section-head">
-          <div className="section-title">配置源状态</div>
-          <div className="section-more">
-            最近同步：{relativeTime(lastSync)}
-            <NavLink to="/settings" style={{ marginLeft: 8 }}>
-              管理 →
-            </NavLink>
-          </div>
-        </div>
-        <div className="panel">
-          <div className="list">
-            {sources.map((source) => (
-              <div className="list-row" key={source.id}>
-                <span className={`dot ${source.error ? 'bad' : source.lastSync ? 'ok' : ''}`} />
-                <div className="list-row-main">
-                  <div className="list-row-title">{source.name}</div>
-                  <div className="list-row-sub">
-                    {source.kind === 'url' ? source.url : `本地文件 · ${source.url}`}
+          {!selectedSite ? (
+            <EmptyState
+              icon={<Icon name="layers" size={26} />}
+              title="未选择首页内容位来源"
+              desc="点击下方按钮选择一个影视源后，首页将展示该站的推荐更新与顶部大类分类。"
+              actions={
+                homeSupportedSites.length ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setPickerOpen(true)}
+                  >
+                    选择首页来源
+                  </button>
+                ) : (
+                  <Link className="btn btn-primary" to="/sites">
+                    前往影视源
+                  </Link>
+                )
+              }
+            />
+          ) : (
+            <>
+              {home.length
+                ? home.map((section) => (
+                    <div className="section" key={section.key}>
+                      <div className="section-head">
+                        <div className="section-title">{section.title}</div>
+                        <div className="section-more">
+                          {section.error ? (
+                            <span className="text-3" title={section.error}>
+                              {section.error}
+                            </span>
+                          ) : (
+                            <span className="text-3">{section.items.length} 条</span>
+                          )}
+                        </div>
+                      </div>
+                      {section.items.length ? (
+                        <div className="home-row">
+                          {section.items.map((vod) => (
+                            <VodCard key={`${vod.siteKey}-${vod.vod_id}`} vod={vod} />
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))
+                : null}
+
+              {(homeLoading || switching) && !home.length ? (
+                <div className="section">
+                  <div className="section-head">
+                    <div className="section-title">正在读取「{selectedSite.name}」的最近更新…</div>
+                  </div>
+                  <div className="home-row">
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <div className="vod-card" key={i}>
+                        <span className="skeleton sk-poster" />
+                        <div className="vod-card-body">
+                          <span className="skeleton sk-line" />
+                          <span className="skeleton sk-line-short" />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-                {source.error ? (
-                  <span className="tag tag-danger" title={source.error}>
-                    同步失败
-                  </span>
-                ) : null}
-                <span className="tag tag-outline">{source.siteCount} 站</span>
-                <span className="tag tag-outline">{source.liveCount} 直播</span>
-                <span className="tag tag-outline">{source.parseCount} 解析</span>
-                <span className="fs-12 text-3 nowrap">{relativeTime(source.lastSync)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+              ) : null}
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          {activeBucket && activeBucket.subs.length >= 2 ? (
+            <div className="chips sub-bar">
+              <button
+                type="button"
+                className={`chip ${browse.sub ? '' : 'active'}`}
+                onClick={() => void browseCategory(activeBucket.name, '')}
+              >
+                全部
+              </button>
+              {activeBucket.subs.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  className={`chip ${browse.sub === s.name ? 'active' : ''}`}
+                  onClick={() =>
+                    void browseCategory(activeBucket.name, browse.sub === s.name ? '' : s.name)
+                  }
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
-      <div className="section">
-        <div className="section-head">
-          <div className="section-title">影视源概览（按类型）</div>
-          <div className="section-more">
-            <NavLink to="/sites">全部影视源 →</NavLink>
-          </div>
-        </div>
-        <div className="stat-grid">
-          {(['netdisk_spider', 'js_spider', 't4', 3, 1, 4, 0, 2] as const).map((type) => {
-            const group = sites.filter((s) => s.type === type)
-            if (!group.length) return null
-            return (
-              <div className="stat" key={String(type)}>
-                <div className="stat-label">{SITE_TYPE_LABEL[type]}</div>
-                <div className="stat-value">
-                  {group.length}
-                  <small>启用 {group.filter((s) => s.enabled).length}</small>
-                </div>
+          {browse.running || browse.results.length ? (
+            merged.length ? (
+              <div className="poster-grid">
+                {merged.map((vod) => (
+                  <VodCard key={`${vod.siteKey}-${vod.vod_id}`} vod={vod} />
+                ))}
               </div>
+            ) : (
+              <EmptyState
+                title={browse.running ? '正在加载…' : '这里还没有内容'}
+                desc={
+                  browse.running
+                    ? '正在从当前首页来源拉取分类内容…'
+                    : '换个分类试试，或切换其他首页来源。'
+                }
+              />
             )
-          })}
-        </div>
-      </div>
+          ) : null}
 
-      <div className="section">
-        <div className="section-head">
-          <div className="section-title">开发里程碑</div>
-          <div className="section-more">详见项目根目录「功能框架.txt」</div>
-        </div>
-        <div className="milestones">
-          <div className="milestone done">
-            <div className="milestone-head">
-              <span className="milestone-code">M1</span>
-              <span className="tag tag-success">已完成</span>
+          {!browse.running ? (
+            <div className="load-more" ref={sentinelRef}>
+              {browse.error ? (
+                <>
+                  <span className="text-3 fs-13">下一页加载失败：{browse.error}</span>
+                  <button type="button" className="btn" onClick={() => void browseMore()}>
+                    <Icon name="refresh" size={13} />
+                    重试
+                  </button>
+                </>
+              ) : browse.loadingMore ? (
+                <span className="text-3 fs-13 hstack" style={{ gap: 8 }}>
+                  <span className="spin" />
+                  正在加载第 {browse.page + 1} / {browse.pageCount} 页…
+                </span>
+              ) : browse.page < browse.pageCount ? (
+                <span className="text-3 fs-13">
+                  向下滚动自动加载 · 第 {browse.page} / {browse.pageCount} 页
+                </span>
+              ) : (
+                <span className="text-3 fs-13">已经到底了 · 共 {browse.page} 页</span>
+              )}
             </div>
-            <div className="milestone-title">项目骨架 + 纯白 UI + 配置源管理</div>
-            <div className="milestone-desc">
-              Electron/React/TS 工程、设计变量体系、配置源增删同步、影视源列表与连通性测试。
-            </div>
-          </div>
-          <div className="milestone done">
-            <div className="milestone-head">
-              <span className="milestone-code">M2</span>
-              <span className="tag tag-success">已完成</span>
-            </div>
-            <div className="milestone-title">聚合搜索 + 详情选集 + 播放器</div>
-            <div className="milestone-desc">
-              多站点并发搜索与同名合并、线路与剧集解析、ArtPlayer + hls.js 播放、
-              自动挑可播放线路、一键转外部播放器。
-            </div>
-          </div>
-          <div className="milestone done">
-            <div className="milestone-head">
-              <span className="milestone-code">M3</span>
-              <span className="tag tag-success">已完成</span>
-            </div>
-            <div className="milestone-title">直播 + 收藏 / 历史</div>
-            <div className="milestone-desc">
-              m3u 与 txt 分组直播源解析、频道分组与多线路、收藏夹、观看历史与首页继续观看。
-            </div>
-          </div>
-          <div className="milestone done">
-            <div className="milestone-head">
-              <span className="milestone-code">M4</span>
-              <span className="tag tag-success">已完成</span>
-            </div>
-            <div className="milestone-title">解析接口 + 首页内容位 + 外部播放器</div>
-            <div className="milestone-desc">
-              网页型地址自动换出真实播放地址（先自己读播放页，读不出来才按排行问解析接口）；
-              首页内容位（读配置 home.sections，没配就每个源一条「最近更新」）；
-              设置页一键检测本机播放器（扫常见路径 + 问系统默认打开方式）。
-            </div>
-          </div>
-          <div className="milestone doing">
-            <div className="milestone-head">
-              <span className="milestone-code">M5</span>
-              <span className="tag tag-accent">下一步</span>
-            </div>
-            <div className="milestone-title">打包发布</div>
-            <div className="milestone-desc">
-              electron-builder 产出 NSIS 安装包与免安装 zip。
-            </div>
-          </div>
-        </div>
-      </div>
+          ) : null}
+
+          {!browse.running && browse.results.length && failedSites.length ? (
+            <details className="failed-sites">
+              <summary>
+                加载失败
+                <span className="text-3 fs-12">（点开看原因）</span>
+              </summary>
+              <div className="list">
+                {failedSites.map((r) => (
+                  <div className="list-row" key={r.siteKey}>
+                    <div className="list-row-main">
+                      <div className="list-row-title">{r.siteName}</div>
+                      <div className="list-row-sub">{r.message}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </>
+      )}
     </div>
   )
 }

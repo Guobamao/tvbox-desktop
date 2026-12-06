@@ -802,6 +802,41 @@
 
 /* ---------- 首页内容位 ---------- */
 
+/* 首页顶部分类标签栏与内容位来源选择器 */
+.home-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: var(--gap-l);
+}
+
+.home-cat-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.home-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.home-source-picker {
+  padding: 14px 16px;
+  margin-bottom: var(--gap-l);
+}
+
+.home-source-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /*
  * 横向滑动的一行内容。用 overflow-x: auto 而不是 flex-wrap：
  * 一行就是一个源的一批片子，换行会让首页变成一面墙。

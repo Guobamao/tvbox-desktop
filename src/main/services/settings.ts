@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   // 采集站里「XX解说 / 一口气看完」这类二创短片和正片同名同封面，默认挡掉
   filterCommentary: true,
+  homeSites: [],
   externalPlayer: { command: '', args: ['{url}'], prefer: ['PotPlayer', 'mpv', 'VLC'] },
   window: { width: 1440, height: 900 },
   netdisk: {
@@ -28,6 +29,7 @@ export async function getSettings(): Promise<AppSettings> {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    homeSites: Array.isArray(stored.homeSites) ? stored.homeSites.filter((x) => typeof x === 'string' && x) : [],
     externalPlayer: { ...DEFAULT_SETTINGS.externalPlayer, ...(stored.externalPlayer ?? {}) },
     window: { ...DEFAULT_SETTINGS.window, ...(stored.window ?? {}) },
     netdisk: { ...DEFAULT_SETTINGS.netdisk, ...(stored.netdisk ?? {}) }

@@ -1,4 +1,4 @@
-import type { CategoryBucket, CategoryPage, CategorySiteIds, CategorySub, Site, SiteClass, SiteSearchResult, Vod } from '@shared/types'
+import type { CategoryBucket, CategoryPage, CategorySub, Site, SiteClass, SiteSearchResult, Vod } from '@shared/types'
 import { buildCmsBrowseUrl, buildCmsUrl, asArray, isCmsOk } from './cms'
 import { fetchText, parseLooseJson } from './http'
 import { cmsItemToVod } from './search'
@@ -282,51 +282,55 @@ async function loadClasses(site: Site): Promise<SiteClass[]> {
   return task
 }
 
-/** 汇总各站点的分类，按「大类 → 子分类」归并后返回目录 */
+/** 直接按当前选中首页来源的原始分类树生成「顶级大类 → 子分类」目录；未选来源时返回空 */
 export async function listCategories(): Promise<CategoryBucket[]> {
-  const sites = (await getSites()).filter(
-    (s) => s.enabled && !s.unsupported && (s.type === 3 || s.type === 4 || isSpiderSite(s))
-  )
-  const trees = await Promise.all(
-    sites.map(async (site) => ({ site, classes: await loadClasses(site) }))
-  )
+  const settings = await getSettings()
+  const selectedKey = Array.isArray(settings.homeSites) ? (settings.homeSites[0] ?? '').trim() : ''
+  if (!selectedKey) return []
 
-  // 大类 → 子分类 → 站点 → 叶子 id
-  const grouped = new Map<string, Map<string, Map<string, { name: string; ids: Set<string>; order: number }>>>()
+  const site = (await getSites()).find(
+    (s) => s.key === selectedKey && s.enabled && !s.unsupported && (s.type === 3 || s.type === 4 || isSpiderSite(s))
+  )
+  if (!site) return []
 
-  for (const { site, classes } of trees) {
-    for (const leaf of collectLeaves(classes)) {
-      const subs = grouped.get(leaf.bucket) ?? new Map()
-      grouped.set(leaf.bucket, subs)
-      const sitesOfSub = subs.get(leaf.sub) ?? new Map()
-      subs.set(leaf.sub, sitesOfSub)
-      const entry = sitesOfSub.get(site.key) ?? { name: site.name, ids: new Set<string>(), order: leaf.order }
-      for (const id of leafIds(classes, leaf.id)) entry.ids.add(id)
-      sitesOfSub.set(site.key, entry)
+  const classes = await loadClasses(site)
+  if (!classes.length) return []
+
+  const byId = new Map(classes.map((c) => [c.id, c]))
+  const childrenByPid = new Map<string, SiteClass[]>()
+  for (const c of classes) {
+    if (c.pid && c.pid !== '0' && byId.has(c.pid)) {
+      const arr = childrenByPid.get(c.pid) ?? []
+      arr.push(c)
+      childrenByPid.set(c.pid, arr)
     }
   }
 
+  // 保留站点原始顶级分类名称与顺序，仅过滤明显的非作品垃圾分类（解说/伦理/资讯等）
+  const roots = classes.filter((c) => !c.pid || c.pid === '0' || !byId.has(c.pid))
   const buckets: CategoryBucket[] = []
-  for (const [bucket, subs] of grouped) {
-    const list: Array<CategorySub & { order: number }> = []
-    for (const [name, sitesOfSub] of subs) {
-      const sitesOf: CategorySiteIds[] = [...sitesOfSub.entries()]
-        .filter(([, v]) => v.ids.size)
-        .map(([siteKey, v]) => ({ siteKey, siteName: v.name, typeIds: [...v.ids] }))
-      if (!sitesOf.length) continue
-      list.push({ name, sites: sitesOf, order: Math.min(...[...sitesOfSub.values()].map((v) => v.order)) })
-    }
-    // 归一表里靠前的子分类排前面，表里没有的（站点自造的名字）按中文排到最后
-    list.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'zh-CN'))
-    if (list.length) buckets.push({ name: bucket, subs: list.map(({ name, sites: s }) => ({ name, sites: s })) })
-  }
+  const seenNames = new Set<string>()
 
-  const byName = new Map(buckets.map((b) => [b.name, b]))
-  const known = ORDER.filter((n) => byName.has(n)).map((n) => byName.get(n)!)
-  const rest = buckets
-    .filter((b) => !ORDER.includes(b.name))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-  return [...known, ...rest]
+  for (const root of roots) {
+    if (!root.name || SKIP.test(root.name) || seenNames.has(root.name)) continue
+    seenNames.add(root.name)
+    const directChildren = (childrenByPid.get(root.id) ?? []).filter((c) => c.name && !SKIP.test(c.name))
+    if (directChildren.length) {
+      const subs: CategorySub[] = directChildren
+        .map((child) => ({
+          name: child.name,
+          sites: [{ siteKey: site.key, siteName: site.name, typeIds: leafIds(classes, child.id) }]
+        }))
+        .filter((s) => s.sites[0].typeIds.length > 0)
+      if (subs.length) buckets.push({ name: root.name, subs })
+    } else {
+      buckets.push({
+        name: root.name,
+        subs: [{ name: root.name, sites: [{ siteKey: site.key, siteName: site.name, typeIds: [root.id] }] }]
+      })
+    }
+  }
+  return buckets
 }
 
 function fail(site: Site, message: string, ms = 0): SiteSearchResult {

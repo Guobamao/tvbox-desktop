@@ -808,7 +808,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const home = await window.api.home.sections(force)
       set({ home, homeLoading: false, homeLoaded: true })
-      if (force) get().notify(`内容位已刷新（${home.length} 行）`, 'success')
+      if (force && home.length) get().notify(`内容位已刷新（${home.length} 行）`, 'success')
     } catch (err) {
       set({ homeLoading: false, homeLoaded: true })
       get().notify(`首页内容位拉取失败：${(err as Error).message}`, 'danger')

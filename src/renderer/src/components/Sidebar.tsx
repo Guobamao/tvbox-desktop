@@ -21,7 +21,6 @@ export function Sidebar(): JSX.Element {
 
   const nav: NavDef[] = [
     { to: '/', label: '首页', icon: 'home' },
-    { to: '/search', label: '分类浏览', icon: 'grid' },
     { to: '/live', label: '电视直播', icon: 'live' },
     { to: '/library', label: '收藏与历史', icon: 'star' },
     { to: '/sites', label: '影视源', icon: 'layers', count: enabledSites },

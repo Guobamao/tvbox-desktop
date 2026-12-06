@@ -175,7 +175,14 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.settingsGet, () => getSettings())
-  ipcMain.handle(IPC.settingsSet, (_e, patch) => saveSettings(patch))
+  ipcMain.handle(IPC.settingsSet, async (_e, patch) => {
+    const next = await saveSettings(patch)
+    if (patch && 'homeSites' in patch) {
+      clearHomeCache()
+      clearCategoryCache()
+    }
+    return next
+  })
 
   // 配置源一变，直播频道缓存和分类树缓存就作废：否则换完订阅再进「电视直播」
   // 或「分类浏览」还会看到上一个源的分组 / 分类。

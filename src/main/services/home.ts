@@ -4,7 +4,6 @@ import { fetchText, parseLooseJson } from './http'
 import { cmsItemToVod } from './search'
 import { getSettings } from './settings'
 import { getSites, resolveHeader } from './sites'
-import { getParsed, listSources } from './sources'
 import { isSpiderSite, spiderCategory, spiderHome } from './spider'
 
 /** 每个内容位最多放多少条。首页是横向滑动的，太多没必要，也省流量 */
@@ -27,24 +26,6 @@ interface Plan {
   typeId?: string
 }
 
-/**
- * 从配置源的 `home.sections` 里读内容位。
- *
- * `site` 这一项各家配置写得不一样：有的写站点 key，有的写中文名。
- * 所以按「key 精确 → 名字精确 → 名字互相包含」三级去找，都找不到就跳过。
- */
-function matchSite(sites: Site[], ref: string): Site | undefined {
-  const want = ref.trim()
-  if (!want) return undefined
-  const lower = want.toLowerCase()
-  return (
-    sites.find((s) => s.key === want) ??
-    sites.find((s) => s.name === want) ??
-    sites.find((s) => s.key.toLowerCase() === lower || s.name.toLowerCase() === lower) ??
-    sites.find((s) => s.name.includes(want) || want.includes(s.name))
-  )
-}
-
 /** 支持首页内容位的站点类型：苹果CMS 与 原生蜘蛛/JS/T4 */
 function isHomeSupported(site: Site): boolean {
   const hasEndpoint = isSpiderSite(site) ? Boolean(site.sites?.length || site.api) : Boolean(site.api)
@@ -52,71 +33,25 @@ function isHomeSupported(site: Site): boolean {
 }
 
 async function buildPlan(): Promise<{ plans: Plan[]; missing: HomeSection[] }> {
+  const settings = await getSettings()
+  const selectedKey = Array.isArray(settings.homeSites) ? (settings.homeSites[0] ?? '').trim() : ''
+  if (!selectedKey) return { plans: [], missing: [] }
+
   const sites = (await getSites()).filter((s) => s.enabled)
-  const sources = await listSources()
-  const plans: Plan[] = []
-  const missing: HomeSection[] = []
-  const seen = new Set<string>()
+  const site = sites.find((s) => s.key === selectedKey)
+  if (!site || !isHomeSupported(site)) return { plans: [], missing: [] }
 
-  for (const source of sources) {
-    if (!source.enabled) continue
-    const sections = getParsed(source.id)?.home?.sections ?? []
-    for (const raw of sections) {
-      const title = String(raw?.title ?? '').trim()
-      const ref = String(raw?.site ?? '').trim()
-      if (!title && !ref) continue
-      const site = matchSite(sites, ref)
-      if (!site) {
-        missing.push({
-          key: `missing:${source.id}:${ref}`,
-          title: title || ref,
-          origin: 'config',
-          items: [],
-          error: `配置里写的影视源「${ref}」不在当前已启用的源里`
-        })
-        continue
-      }
-      if (!isHomeSupported(site)) {
-        missing.push({
-          key: `unsupported:${source.id}:${site.key}`,
-          title: title || site.name,
-          origin: 'config',
-          siteKey: site.key,
-          siteName: site.name,
-          items: [],
-          error: `${site.name} 暂不支持首页内容位`
-        })
-        continue
-      }
-      const typeId = raw?.typeId === undefined || raw?.typeId === '' ? undefined : String(raw.typeId)
-      const key = `${site.key}::${typeId ?? 'latest'}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      plans.push({
-        key,
-        title: title || (typeId ? `${site.name} · ${typeId}` : `${site.name} · 最近更新`),
-        origin: 'config',
-        site,
-        typeId
-      })
-    }
-  }
-
-  // 一条内容位都没配时给默认值：每个可用源一条「最近更新」。
-  // 这样第一次用的用户打开首页就有东西看，而不是一片空白。
-  if (!plans.length) {
-    for (const site of sites) {
-      if (!isHomeSupported(site)) continue
-      plans.push({
+  return {
+    plans: [
+      {
         key: `${site.key}::latest`,
-        title: `${site.name} · 最近更新`,
-        origin: 'default',
+        title: `${site.name} · 推荐更新`,
+        origin: 'config',
         site
-      })
-    }
+      }
+    ],
+    missing: []
   }
-
-  return { plans, missing }
 }
 
 async function loadSection(plan: Plan): Promise<HomeSection> {
@@ -166,6 +101,10 @@ let cache: { sig: string; at: number; sections: HomeSection[] } | null = null
  */
 export async function listHomeSections(force = false): Promise<HomeSection[]> {
   const { plans, missing } = await buildPlan()
+  if (!plans.length) {
+    cache = null
+    return []
+  }
   const sig = plans.map((p) => p.key).join('|')
 
   if (!force && cache && cache.sig === sig) {
