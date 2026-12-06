@@ -390,7 +390,7 @@ export function Home(): JSX.Element {
                         </div>
                       </div>
                       {section.items.length ? (
-                        <div className="home-row">
+                        <div className="poster-grid">
                           {section.items.map((vod) => (
                             <VodCard key={`${vod.siteKey}-${vod.vod_id}`} vod={vod} />
                           ))}
@@ -405,7 +405,7 @@ export function Home(): JSX.Element {
                   <div className="section-head">
                     <div className="section-title">正在读取「{selectedSite.name}」的最近更新…</div>
                   </div>
-                  <div className="home-row">
+                  <div className="poster-grid">
                     {Array.from({ length: 6 }, (_, i) => (
                       <div className="vod-card" key={i}>
                         <span className="skeleton sk-poster" />

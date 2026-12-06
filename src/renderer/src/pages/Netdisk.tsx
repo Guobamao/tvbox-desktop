@@ -21,18 +21,22 @@ export function Netdisk(): JSX.Element {
     mode: 'qr' | 'manual'
   } | null>(null)
 
-  const [draft, setDraft] = useState<NetdiskSettings>(
-    settings?.netdisk ?? {
-      cacheDirName: 'TVBoxDesktop_Cache',
-      maxCacheFiles: 10,
-      cleanOnQuit: true,
-      preferTranscodeEmbedded: true
-    }
-  )
+  const currentNetdisk: NetdiskSettings = settings?.netdisk ?? {
+    cacheDirName: 'TVBoxDesktop_Cache',
+    maxCacheFiles: 10,
+    cleanOnQuit: true,
+    preferTranscodeEmbedded: true
+  }
+
+  const [dirName, setDirName] = useState(currentNetdisk.cacheDirName)
+  const [maxCacheFiles, setMaxCacheFiles] = useState(currentNetdisk.maxCacheFiles)
 
   useEffect(() => {
-    if (settings?.netdisk) setDraft(settings.netdisk)
-  }, [settings?.netdisk])
+    if (settings?.netdisk) {
+      setDirName(settings.netdisk.cacheDirName)
+      setMaxCacheFiles(settings.netdisk.maxCacheFiles)
+    }
+  }, [settings?.netdisk?.cacheDirName, settings?.netdisk?.maxCacheFiles])
 
   useEffect(() => {
     void refreshNetdisk()
@@ -112,9 +116,20 @@ export function Netdisk(): JSX.Element {
     }
   }
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings?.netdisk)
+  const textDirty =
+    dirName.trim() !== currentNetdisk.cacheDirName || maxCacheFiles !== currentNetdisk.maxCacheFiles
   const primary = accounts.filter((a) => a.supported)
-  const extensions = accounts.filter((a) => !a.supported)
+
+  const savePolicy = async (): Promise<void> => {
+    await updateSettings({
+      netdisk: {
+        ...currentNetdisk,
+        cacheDirName: dirName.trim() || 'TVBoxDesktop_Cache',
+        maxCacheFiles
+      }
+    })
+    notify('策略已保存', 'success')
+  }
 
   return (
     <div className="page">
@@ -216,53 +231,57 @@ export function Netdisk(): JSX.Element {
               </div>
 
               <div className="netdisk-card-foot">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => setModal({ provider: acc.provider, name: acc.name, mode: 'qr' })}
-                >
-                  <Icon name="qrcode" size={13} /> {acc.loggedIn ? '重新扫码' : '扫码登录'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setModal({ provider: acc.provider, name: acc.name, mode: 'manual' })}
-                >
-                  手动配置
-                </button>
+                <div className="netdisk-card-actions">
+                  <button
+                    type="button"
+                    className={`btn btn-sm${acc.loggedIn ? '' : ' btn-primary'}`}
+                    onClick={() => setModal({ provider: acc.provider, name: acc.name, mode: 'qr' })}
+                  >
+                    <Icon name="qrcode" size={13} /> {acc.loggedIn ? '重新扫码' : '扫码登录'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setModal({ provider: acc.provider, name: acc.name, mode: 'manual' })}
+                  >
+                    手动配置
+                  </button>
+                  {(acc.loggedIn || acc.expired || acc.credentialHint) && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void copyConfig(acc)}
+                      >
+                        <Icon name="link" size={13} /> 复制配置
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={checking === acc.provider}
+                        onClick={() => void check(acc.provider)}
+                      >
+                        检测
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={cleaning === acc.provider}
+                        onClick={() => void clean(acc.provider)}
+                      >
+                        清缓存
+                      </button>
+                    </>
+                  )}
+                </div>
                 {(acc.loggedIn || acc.expired || acc.credentialHint) && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void copyConfig(acc)}
-                    >
-                      <Icon name="link" size={13} /> 复制配置
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={checking === acc.provider}
-                      onClick={() => void check(acc.provider)}
-                    >
-                      检测
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={cleaning === acc.provider}
-                      onClick={() => void clean(acc.provider)}
-                    >
-                      清缓存
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => void logout(acc)}
-                    >
-                      退出
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => void logout(acc)}
+                  >
+                    退出
+                  </button>
                 )}
               </div>
             </div>
@@ -273,95 +292,103 @@ export function Netdisk(): JSX.Element {
       <section className="section" style={{ marginTop: 24 }}>
         <div className="section-head">
           <div className="section-title">防爆盘与 4K 播放策略</div>
-          <div className="section-more">{dirty ? '有未保存的修改' : '已保存'}</div>
+          <div className="section-more hstack" style={{ gap: 8 }}>
+            {textDirty ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setDirName(currentNetdisk.cacheDirName)
+                    setMaxCacheFiles(currentNetdisk.maxCacheFiles)
+                  }}
+                >
+                  放弃
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void savePolicy()}
+                >
+                  保存策略
+                </button>
+              </>
+            ) : (
+              <span>已保存</span>
+            )}
+          </div>
         </div>
-        <div className="panel panel-body-pad">
-          <div className="form-row">
-            <div className="field">
-              <label>临时转存目录名</label>
+        <div className="panel">
+          <div className="setting-row">
+            <div className="setting-row-info">
+              <div className="setting-row-title">临时转存目录名</div>
+              <div className="setting-row-desc">播放单集时会在网盘根目录创建此目录存放临时文件</div>
+            </div>
+            <div className="setting-row-ctrl" style={{ width: 240 }}>
               <input
                 className="input mono"
-                value={draft.cacheDirName}
-                onChange={(e) => setDraft({ ...draft, cacheDirName: e.target.value })}
+                value={dirName}
+                onChange={(e) => setDirName(e.target.value)}
               />
-              <div className="field-hint">播放单集时会在网盘根目录创建此目录存放临时文件</div>
             </div>
-            <div className="field" style={{ maxWidth: 220 }}>
-              <label>最大缓存文件数（FIFO 淘汰）</label>
+          </div>
+
+          <div className="setting-row">
+            <div className="setting-row-info">
+              <div className="setting-row-title">最大缓存文件数（FIFO 淘汰）</div>
+              <div className="setting-row-desc">超出数量自动删除最早转存的文件，防止撑爆网盘（1–100）</div>
+            </div>
+            <div className="setting-row-ctrl" style={{ width: 110 }}>
               <input
                 className="input"
                 type="number"
                 min={1}
                 max={100}
-                value={draft.maxCacheFiles}
+                value={maxCacheFiles}
                 onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    maxCacheFiles: Math.max(1, Math.min(100, Number(e.target.value) || 10))
-                  })
+                  setMaxCacheFiles(Math.max(1, Math.min(100, Number(e.target.value) || 10)))
                 }
               />
-              <div className="field-hint">超出数量自动删除最早转存的文件，防止撑爆网盘</div>
-            </div>
-            <div className="field">
-              <label>退出应用自动清缓存</label>
-              <div className="hstack" style={{ paddingTop: 6, gap: 10 }}>
-                <Switch
-                  checked={draft.cleanOnQuit}
-                  onChange={(v) => setDraft({ ...draft, cleanOnQuit: v })}
-                />
-                <span className="fs-13 text-2">{draft.cleanOnQuit ? '退出时自动清理' : '仅手动/超限清理'}</span>
-              </div>
-            </div>
-            <div className="field">
-              <label>内嵌播放 MKV/HEVC 策略</label>
-              <div className="hstack" style={{ paddingTop: 6, gap: 10 }}>
-                <Switch
-                  checked={draft.preferTranscodeEmbedded}
-                  onChange={(v) => setDraft({ ...draft, preferTranscodeEmbedded: v })}
-                />
-                <span className="fs-13 text-2">
-                  {draft.preferTranscodeEmbedded ? '内嵌优先官方转码流（外部播放器仍用 4K 原画）' : '始终默认原画'}
-                </span>
-              </div>
             </div>
           </div>
-          <div className="hstack" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={!dirty}
-              onClick={() => void updateSettings({ netdisk: draft }).then(() => notify('策略已保存', 'success'))}
-            >
-              保存策略
-            </button>
+
+          <div className="setting-row">
+            <div className="setting-row-info">
+              <div className="setting-row-title">退出应用自动清缓存</div>
+              <div className="setting-row-desc">
+                {currentNetdisk.cleanOnQuit ? '关闭桌面端时自动清理临时转存文件' : '仅手动清理或超出上限时淘汰'}
+              </div>
+            </div>
+            <div className="setting-row-ctrl">
+              <Switch
+                checked={currentNetdisk.cleanOnQuit}
+                onChange={(v) =>
+                  void updateSettings({ netdisk: { ...currentNetdisk, cleanOnQuit: v } })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="setting-row">
+            <div className="setting-row-info">
+              <div className="setting-row-title">内嵌播放 MKV/HEVC 策略</div>
+              <div className="setting-row-desc">
+                {currentNetdisk.preferTranscodeEmbedded
+                  ? '内嵌解码失败时允许自动回退官方转码流（外部播放器始终使用 4K 原画）'
+                  : '始终默认原画'}
+              </div>
+            </div>
+            <div className="setting-row-ctrl">
+              <Switch
+                checked={currentNetdisk.preferTranscodeEmbedded}
+                onChange={(v) =>
+                  void updateSettings({ netdisk: { ...currentNetdisk, preferTranscodeEmbedded: v } })
+                }
+              />
+            </div>
           </div>
         </div>
       </section>
-
-      {extensions.length ? (
-        <section className="section" style={{ marginTop: 20 }}>
-          <div className="section-head">
-            <div className="section-title">扩展预留网盘</div>
-            <div className="section-more">已预留 Provider 接口，后续版本可直接接入</div>
-          </div>
-          <div className="panel">
-            <div className="list">
-              {extensions.map((ext) => (
-                <div className="list-row" key={ext.provider}>
-                  <div className="list-row-main">
-                    <div className="list-row-title">
-                      {ext.name}
-                      <span className="tag tag-outline">预留扩展</span>
-                    </div>
-                    <div className="list-row-sub">已支持链接识别并在详情页提示，待接入认证与取链协议</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      ) : null}
 
       {modal ? (
         <QrLoginModal

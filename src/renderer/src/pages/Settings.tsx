@@ -1,10 +1,32 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import type { AppSettings, ConfigSource, ParseInfo, ParseTestResult, PlayerInfo } from '@shared/types'
+import type { AppSettings, ConfigSource, PlayerInfo } from '@shared/types'
 import { useApp } from '@/store/useApp'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { relativeTime } from '@/utils/format'
+
+type SettingsTab = 'sources' | 'playback' | 'general' | 'about'
+
+interface TextDraft {
+  danmakuApiBase: string
+  playerCommand: string
+  playerArgs: string
+  concurrency: number
+  timeout: number
+  userAgent: string
+}
+
+function toTextDraft(s: AppSettings): TextDraft {
+  return {
+    danmakuApiBase: s.danmaku?.apiBase ?? '',
+    playerCommand: s.externalPlayer?.command ?? '',
+    playerArgs: (s.externalPlayer?.args ?? []).join(' '),
+    concurrency: s.concurrency,
+    timeout: s.timeout,
+    userAgent: s.userAgent
+  }
+}
 
 export function Settings(): JSX.Element {
   const sources = useApp((s) => s.sources)
@@ -18,11 +40,36 @@ export function Settings(): JSX.Element {
   const presets = useApp((s) => s.presets)
   const addPreset = useApp((s) => s.addPreset)
 
+  const [tab, setTab] = useState<SettingsTab>('sources')
+
+  // 配置源表单状态
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [adding, setAdding] = useState(false)
   const [addingPreset, setAddingPreset] = useState('')
   const [editing, setEditing] = useState<{ id: string; name: string; url: string } | null>(null)
+
+  // 文本/数字类设置草稿（离散控件即时保存，避免互相覆盖）
+  const [draft, setDraft] = useState<TextDraft | null>(settings ? toTextDraft(settings) : null)
+  useEffect(() => {
+    if (settings) setDraft(toTextDraft(settings))
+  }, [
+    settings?.danmaku?.apiBase,
+    settings?.externalPlayer?.command,
+    settings?.externalPlayer?.args?.join(' '),
+    settings?.concurrency,
+    settings?.timeout,
+    settings?.userAgent
+  ])
+
+  const baseline = settings ? toTextDraft(settings) : null
+  const textDirty = Boolean(draft && baseline && JSON.stringify(draft) !== JSON.stringify(baseline))
+
+  // 播放器检测 & 弹幕源测试
+  const [players, setPlayers] = useState<PlayerInfo[] | null>(null)
+  const [detecting, setDetecting] = useState(false)
+  const [dmTesting, setDmTesting] = useState(false)
+  const [dmTestMsg, setDmTestMsg] = useState('')
 
   async function add(): Promise<void> {
     const value = url.trim()
@@ -80,514 +127,7 @@ export function Settings(): JSX.Element {
     await refreshAll()
   }
 
-  return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="page-title">设置</div>
-          <div className="page-sub">配置源、播放与界面偏好</div>
-        </div>
-      </div>
-
-      <div className="settings-grid">
-        <section className="section">
-          <div className="section-head">
-            <div className="section-title">配置源</div>
-            <div className="section-more">
-              支持 TVBox 标准 JSON 与本项目的 tvbox-desktop/1 简洁格式
-            </div>
-          </div>
-
-          <div className="panel">
-            <div className="form-row">
-              <div className="field" style={{ flex: '0 0 180px' }}>
-                <label>名称（可选）</label>
-                <input
-                  className="input"
-                  value={name}
-                  placeholder="留空则用配置里的 name"
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div className="field grow">
-                <label>订阅地址 / 本地文件路径</label>
-                <input
-                  className="input"
-                  value={url}
-                  placeholder="https://example.com/tvbox.json 或 D:\config\api.json"
-                  onChange={(e) => setUrl(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void add()
-                  }}
-                />
-              </div>
-              <button type="button" className="btn" onClick={() => void pick()}>
-                选择文件…
-              </button>
-              <button type="button" className="btn btn-primary" disabled={adding} onClick={() => void add()}>
-                {adding ? <span className="spin" /> : '+'} 添加
-              </button>
-            </div>
-          </div>
-
-          {presets.length ? (
-            <div className="panel" style={{ marginTop: 12 }}>
-              <div className="panel-body-pad">
-                <div className="field-hint" style={{ marginBottom: 8 }}>
-                  内置推荐订阅（默认不启用，点「添加」才会写进你的配置源）
-                </div>
-                {presets.map((preset) => (
-                  <div className="preset-row" key={preset.id}>
-                    <div className="grow">
-                      <div className="list-row-title">{preset.name}</div>
-                      <div className="list-row-sub">{preset.desc}</div>
-                    </div>
-                    <span className="tag tag-outline">
-                      {preset.siteCount} 个站点
-                      {preset.liveCount ? ` · ${preset.liveCount} 个直播源` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={addingPreset === preset.id}
-                      onClick={async () => {
-                        setAddingPreset(preset.id)
-                        await addPreset(preset.id)
-                        setAddingPreset('')
-                      }}
-                    >
-                      {addingPreset === preset.id ? <span className="spin" /> : <Icon name="plus" size={13} />}
-                      添加
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="panel" style={{ marginTop: 12 }}>
-            <div className="list">
-              {sources.map((source) => (
-                <div className="list-row" key={source.id}>
-                  <Switch
-                    checked={source.enabled}
-                    onChange={(v) => void toggle(source, v)}
-                    title="启用 / 停用该配置源"
-                  />
-                  {editing?.id === source.id ? (
-                    <>
-                      <div className="field grow">
-                        <input
-                          className="input"
-                          value={editing.name}
-                          placeholder="名称"
-                          onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                        />
-                      </div>
-                      <div className="field grow" style={{ flex: 2 }}>
-                        <input
-                          className="input"
-                          value={editing.url}
-                          onChange={(e) => setEditing({ ...editing, url: e.target.value })}
-                        />
-                      </div>
-                      <button type="button" className="btn btn-sm btn-primary" onClick={() => void saveEdit()}>
-                        保存
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>
-                        取消
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <div className="list-row-main">
-                        <div className="list-row-title">
-                          <span className="truncate">{source.name}</span>
-                          <span className="tag tag-outline">{source.kind === 'url' ? '订阅' : '本地'}</span>
-                          {source.error ? <span className="tag tag-danger">异常</span> : null}
-                        </div>
-                        <div className="list-row-sub truncate" title={source.url}>
-                          {source.url}
-                        </div>
-                      </div>
-                      <span className="fs-12 text-3 nowrap">
-                        站点 {source.siteCount} · 直播 {source.liveCount} · 解析 {source.parseCount}
-                      </span>
-                      <span className="fs-12 text-3 nowrap">{relativeTime(source.lastSync)}</span>
-                      <div className="list-row-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={Boolean(syncing[source.id])}
-                          onClick={() => void syncSource(source.id)}
-                        >
-                          {syncing[source.id] ? <span className="spin" /> : <Icon name="refresh" size={13} />} 同步
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setEditing({ id: source.id, name: source.name, url: source.url })}
-                        >
-                          编辑
-                        </button>
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(source)}>
-                          删除
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-
-              {!sources.length ? (
-                <div className="empty" style={{ padding: 24 }}>
-                  <div className="empty-desc">还没有配置源，用上面的表单添加一个吧。</div>
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          {sources.some((s) => s.error) ? (
-            <div className="banner banner-warn" style={{ marginTop: 12 }}>
-              <b>同步失败详情：</b>
-              {sources
-                .filter((s) => s.error)
-                .map((s) => `${s.name}：${s.error}`)
-                .join('　|　')}
-            </div>
-          ) : null}
-        </section>
-
-        <ParseSettingsSection />
-        {settings ? <GeneralSettings settings={settings} onPatch={updateSettings} /> : null}
-
-        <section className="section">
-          <div className="section-head">
-            <div className="section-title">配置格式</div>
-            <div className="section-more hstack" style={{ gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={async () => {
-                  const res = await window.api.spider.reloadJs()
-                  notify(`已重载外置 JS 规则（${res.loaded.length} 个文件）`, 'success')
-                }}
-              >
-                <Icon name="refresh" size={13} /> 重载 JS 规则
-              </button>
-              <NavLink to="/netdisk">前往网盘账号 →</NavLink>
-            </div>
-          </div>
-          <div className="panel">
-            <div className="code-block">{JSON_SAMPLE}</div>
-            <div className="fs-12 text-3" style={{ marginTop: 10, lineHeight: 1.8 }}>
-              <div>
-                · <b>网盘蜘蛛源（推荐）</b>：支持 <span className="mono">"type": "netdisk_spider"</span> 或
-                兼容 TVBox 的 <span className="mono">type: 3 + api: "csp_Wogg" / "csp_Muou"</span>，
-                在 <span className="mono">ext.site</span> 中填多个备用域名自动故障切换。
-              </div>
-              <div>
-                · <b>外置 JS 热更新</b>：在数据目录 <span className="mono">data/spiders/</span> 放入{' '}
-                <span className="mono">*.js</span> 规则文件即可热加载，无需重启。
-              </div>
-              <div>
-                · 桌面端不依赖 Android 模拟器或闭源 <span className="mono">.jar/.so</span>，未适配的{' '}
-                <span className="mono">csp_*</span> 会标为「需 Spider」并跳过。
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="section">
-          <div className="section-head">
-            <div className="section-title">关于</div>
-            <div className="section-more">
-              <NavLink to="/sites">查看影视源 →</NavLink>
-            </div>
-          </div>
-          <div className="panel">
-            <div className="kv">
-              <div className="kv-key">版本</div>
-              <div className="kv-value mono">v{info?.version ?? '—'}</div>
-            </div>
-            <div className="kv">
-              <div className="kv-key">运行环境</div>
-              <div className="kv-value mono">
-                Electron {info?.electron ?? '—'} · Chromium {info?.chrome ?? '—'} · Node {info?.node ?? '—'}
-              </div>
-            </div>
-            <div className="kv">
-              <div className="kv-key">数据目录</div>
-              <div className="kv-value mono truncate" title={info?.userData}>
-                {info?.userData ?? '—'}
-              </div>
-            </div>
-            <div className="kv">
-              <div className="kv-key">开源组件</div>
-              <div className="kv-value">
-                Electron · React · ArtPlayer · hls.js · cheerio
-              </div>
-            </div>
-          </div>
-          <div className="banner banner-info" style={{ marginTop: 12 }}>
-            本软件是纯粹的空壳播放器，不内置、不提供、不分发任何影视内容。请自行添加合法的配置源。
-          </div>
-        </section>
-      </div>
-    </div>
-  )
-}
-
-const JSON_SAMPLE = `{
-  "format": "tvbox-desktop/1",
-  "name": "我的 4K 网盘配置",
-  "sites": [
-    {
-      "key": "wogg_4k",
-      "name": "玩偶 4K",
-      "type": "netdisk_spider",
-      "api": "csp_Wogg",
-      "ext": {
-        "template": "wogg",
-        "site": ["https://wogg.xxooo.cf", "https://wogg.888484.xyz"]
-      }
-    },
-    {
-      "key": "muou_4k",
-      "name": "木偶 4K",
-      "type": 3,
-      "api": "csp_Muou",
-      "ext": { "site": ["https://123.666291.xyz"] }
-    }
-  ],
-  "lives": []
-}`
-
-interface GeneralProps {
-  settings: AppSettings
-  onPatch: (patch: Partial<AppSettings>) => Promise<void>
-}
-
-/** 一条解析接口的战绩，写成人话 */
-function statText(stat: ParseInfo['stat']): string {
-  const total = stat.ok + stat.fail
-  if (!total) return '还没测过'
-  const parts = [`成功 ${stat.ok}`, `失败 ${stat.fail}`]
-  if (stat.lastOk) parts.push(`最近 ${stat.lastMs}ms`)
-  return parts.join(' · ')
-}
-
-/**
- * 解析接口管理。
- *
- * 这一块在界面上要讲清楚一件事：**大部分网页地址根本不需要解析接口**。
- * 采集站的分享页十有八九是个 DPlayer 壳，地址明文写在脚本里，应用自己读一遍就有了。
- * 解析接口是「读不出来时」的兜底，所以文案的顺序也是这么写的。
- */
-function ParseSettingsSection(): JSX.Element {
-  const notify = useApp((s) => s.notify)
-  const sources = useApp((s) => s.sources)
-  const [list, setList] = useState<ParseInfo[]>([])
-  const [busy, setBusy] = useState('')
-  const [results, setResults] = useState<Record<string, ParseTestResult>>({})
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
-  const [flags, setFlags] = useState('')
-  const [adding, setAdding] = useState(false)
-
-  const reload = useCallback(async (): Promise<void> => {
-    setList(await window.api.parse.list())
-  }, [])
-
-  // sources 作为依赖：同步完配置源以后，配置里带的解析接口应该立刻出现在这里
-  useEffect(() => {
-    void reload()
-  }, [reload, sources])
-
-  const test = async (item: ParseInfo): Promise<void> => {
-    setBusy(item.url)
-    try {
-      const r = await window.api.parse.test(item.url)
-      setResults((prev) => ({ ...prev, [item.url]: r }))
-      await reload()
-    } catch (err) {
-      notify((err as Error).message, 'danger')
-    } finally {
-      setBusy('')
-    }
-  }
-
-  const testAll = async (): Promise<void> => {
-    for (const item of list) await test(item)
-    notify('全部测完了，排行已经按结果更新', 'success')
-  }
-
-  const add = async (): Promise<void> => {
-    if (!url.trim()) return
-    setAdding(true)
-    try {
-      setList(await window.api.parse.add({ name, url, flags: flags.split(/[\s,|]+/).filter(Boolean) }))
-      setName('')
-      setUrl('')
-      setFlags('')
-      notify('解析接口已添加', 'success')
-    } catch (err) {
-      notify((err as Error).message, 'danger')
-    } finally {
-      setAdding(false)
-    }
-  }
-
-  const remove = async (item: ParseInfo): Promise<void> => {
-    if (!window.confirm(`删除解析接口「${item.name}」？`)) return
-    setList(await window.api.parse.remove(item.url))
-    notify('已删除', 'success')
-  }
-
-  const custom = list.filter((p) => p.origin === 'custom').length
-
-  return (
-    <section className="section">
-      <div className="section-head">
-        <div className="section-title">解析接口</div>
-        <div className="section-more">
-          {list.length ? `${list.length} 条（配置里 ${list.length - custom} · 手动 ${custom}）` : '一条都没有'}
-        </div>
-      </div>
-      <div className="panel panel-body-pad">
-        <div className="fs-12 text-3" style={{ lineHeight: 1.8, marginBottom: 12 }}>
-          有些采集站给的线路不是直链，而是一个分享页地址。播放时应用会
-          <b>先自己去读一遍那个页面</b>（很多分享页就是个播放器壳，地址明文写在里面），
-          读不出来才按下面的排行依次问解析接口。失败的接口会排到后面，越用越准。
-        </div>
-
-        {list.length ? (
-          <div className="list">
-            {list.map((item) => {
-              const r = results[item.url]
-              return (
-                <div className="list-row" key={item.url}>
-                  <div className="list-row-main">
-                    <div className="list-row-title">
-                      {item.name}
-                      <span className={`tag ${item.origin === 'custom' ? 'tag-accent' : 'tag-outline'}`}>
-                        {item.origin === 'custom' ? '手动添加' : '配置里带的'}
-                      </span>
-                      {item.type === 0 ? <span className="tag tag-warn">type=0 需浏览器嗅探</span> : null}
-                    </div>
-                    <div className="list-row-sub mono truncate">{item.url}</div>
-                    <div className="list-row-sub">
-                      {item.flags.length ? `只解析 ${item.flags.join(' / ')}` : '通配所有线路'}
-                      {' · '}
-                      {statText(item.stat)}
-                    </div>
-                    {r ? (
-                      <div className={`list-row-sub ${r.ok ? '' : 'text-3'}`}>
-                        {r.ok ? (
-                          <span className="mono truncate">✓ {r.ms}ms 换到 {r.url}</span>
-                        ) : (
-                          <span>✗ {r.error}</span>
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="list-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busy === item.url}
-                      onClick={() => void test(item)}
-                    >
-                      {busy === item.url ? <span className="spin" /> : <Icon name="check" size={13} />}
-                      测一下
-                    </button>
-                    {item.origin === 'custom' ? (
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(item)}>
-                        <Icon name="trash" size={13} />
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="fs-13 text-3">
-            还没解析接口。你的 TVBox 订阅里如果有 <span className="mono">parses</span> 字段，
-            同步后会自动出现在这里；也可以手动加一条。
-          </div>
-        )}
-
-        <div className="divider" />
-
-        <div className="form-row">
-          <div className="field" style={{ flex: '0 0 150px' }}>
-            <label>名称</label>
-            <input
-              className="input"
-              placeholder="例如 某解析"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-          <div className="field" style={{ flex: '1 1 260px' }}>
-            <label>接口地址</label>
-            <input
-              className="input mono"
-              placeholder="https://…/?url="
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </div>
-          <div className="field" style={{ flex: '0 0 150px' }}>
-            <label>只解析哪些线路</label>
-            <input
-              className="input mono"
-              placeholder="留空 = 全部"
-              value={flags}
-              onChange={(e) => setFlags(e.target.value)}
-            />
-          </div>
-          <button type="button" className="btn btn-primary" disabled={adding || !url.trim()} onClick={() => void add()}>
-            <Icon name="plus" size={14} />
-            添加
-          </button>
-        </div>
-
-        {list.length ? (
-          <div className="hstack" style={{ marginTop: 10 }}>
-            <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => void testAll()}>
-              <Icon name="check" size={13} />
-              逐个测一遍
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={async () => {
-                setResults({})
-                setList(await window.api.parse.resetStats())
-                notify('排行已清空', 'success')
-              }}
-            >
-              清空排行
-            </button>
-          </div>
-        ) : null}
-      </div>
-    </section>
-  )
-}
-
-function GeneralSettings({ settings, onPatch }: GeneralProps): JSX.Element {
-  const [draft, setDraft] = useState<AppSettings>(settings)
-  useEffect(() => setDraft(settings), [settings])
-
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings)
-
-  // 点「检测本机播放器」之前不主动扫，因为这个动作要摸一遍磁盘上的常见安装路径
-  const [players, setPlayers] = useState<PlayerInfo[] | null>(null)
-  const [detecting, setDetecting] = useState(false)
-  const detect = async (): Promise<void> => {
+  async function detectPlayers(): Promise<void> {
     setDetecting(true)
     try {
       setPlayers(await window.api.player.detect())
@@ -596,190 +136,586 @@ function GeneralSettings({ settings, onPatch }: GeneralProps): JSX.Element {
     }
   }
 
+  async function testDanmaku(): Promise<void> {
+    setDmTesting(true)
+    setDmTestMsg('')
+    try {
+      const res = await window.api.danmaku.test(draft?.danmakuApiBase ?? '')
+      setDmTestMsg(`${res.ok ? '✓' : '✗'} ${res.message}（${res.ms}ms）`)
+    } catch (err) {
+      setDmTestMsg(`✗ 测试失败：${(err as Error).message}`)
+    } finally {
+      setDmTesting(false)
+    }
+  }
+
+  async function saveTextDraft(): Promise<void> {
+    if (!settings || !draft) return
+    await updateSettings({
+      concurrency: draft.concurrency,
+      timeout: draft.timeout,
+      userAgent: draft.userAgent,
+      externalPlayer: {
+        ...settings.externalPlayer,
+        command: draft.playerCommand,
+        args: draft.playerArgs.split(/\s+/).filter(Boolean)
+      },
+      danmaku: {
+        ...settings.danmaku,
+        apiBase: draft.danmakuApiBase.trim()
+      }
+    })
+  }
+
+  const tabs: Array<{ id: SettingsTab; label: string; count?: number }> = [
+    { id: 'sources', label: '配置源', count: sources.length || undefined },
+    { id: 'playback', label: '播放与弹幕' },
+    { id: 'general', label: '通用与外观' },
+    { id: 'about', label: '关于' }
+  ]
+
   return (
-    <section className="section">
-      <div className="section-head">
-        <div className="section-title">通用</div>
-        <div className="section-more">{dirty ? '有未保存的修改' : '已保存'}</div>
-      </div>
-      <div className="panel">
-        <div className="form-row">
-          <div className="field">
-            <label>聚合搜索并发数</label>
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={32}
-              value={draft.concurrency}
-              onChange={(e) => setDraft({ ...draft, concurrency: clampInt(e.target.value, 1, 32, 8) })}
-            />
-            <div className="field-hint">同时请求的站点数量，过大可能被部分站点限流（1–32）</div>
+    <div className="page">
+      <div className="settings-shell">
+        <div className="page-head">
+          <div>
+            <div className="page-title">设置</div>
+            <div className="page-sub">管理配置源、弹幕与播放器偏好</div>
           </div>
-          <div className="field">
-            <label>请求超时（秒）</label>
-            <input
-              className="input"
-              type="number"
-              min={3}
-              max={120}
-              value={draft.timeout}
-              onChange={(e) => setDraft({ ...draft, timeout: clampInt(e.target.value, 3, 120, 20) })}
-            />
-            <div className="field-hint">单个站点搜索与详情请求的最长等待时间</div>
-          </div>
-          <div className="field">
-            <label>界面密度</label>
-            <select
-              className="input"
-              value={draft.density}
-              onChange={(e) => setDraft({ ...draft, density: e.target.value as AppSettings['density'] })}
-            >
-              <option value="compact">紧凑（推荐，信息更多）</option>
-              <option value="comfortable">宽松</option>
-            </select>
-          </div>
-          <div className="field" style={{ flex: '0 0 140px' }}>
-            <label>强调色</label>
-            <div className="hstack">
-              <input
-                className="input"
-                type="color"
-                style={{ width: 48, padding: 2 }}
-                value={draft.accent}
-                onChange={(e) => setDraft({ ...draft, accent: e.target.value })}
-              />
-              <span className="mono fs-12">{draft.accent}</span>
-            </div>
-          </div>
-          <div className="field" style={{ flex: '1 1 260px' }}>
-            <label>搜索结果过滤解说</label>
-            <div className="hstack" style={{ paddingTop: 6, gap: 10 }}>
-              <Switch
-                checked={draft.filterCommentary}
-                onChange={(next) => setDraft({ ...draft, filterCommentary: next })}
-              />
-              <span className="fs-13 text-2">
-                {draft.filterCommentary ? '隐藏解说 / 速看 / 混剪' : '全部显示'}
-              </span>
-            </div>
-            <div className="field-hint">采集站常把「XX解说」「一口气看完」和正片放一起，默认挡掉</div>
+          <div className="settings-tabs" role="tablist" aria-label="设置分类">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`settings-tab${tab === t.id ? ' active' : ''}`}
+                onClick={() => setTab(t.id)}
+              >
+                <span>{t.label}</span>
+                {t.count ? <span className="settings-tab-count">{t.count}</span> : null}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="field" style={{ marginTop: 8 }}>
-          <label>User-Agent</label>
-          <input
-            className="input"
-            value={draft.userAgent}
-            onChange={(e) => setDraft({ ...draft, userAgent: e.target.value })}
-          />
-          <div className="field-hint">部分站点会校验 UA，异常时可以先恢复默认</div>
-        </div>
-
-        <div className="divider" />
-
-        <div className="field">
-          <label>外部播放器命令</label>
-          <input
-            className="input"
-            placeholder="留空则自动探测 PotPlayer / mpv / VLC"
-            value={draft.externalPlayer.command}
-            onChange={(e) =>
-              setDraft({ ...draft, externalPlayer: { ...draft.externalPlayer, command: e.target.value } })
-            }
-          />
-          <div className="field-hint">
-            参数模板用 <span className="mono">{'{url}'}</span> 代表播放地址，多个参数用空格分隔，例如{' '}
-            <span className="mono">--fullscreen {'{url}'}</span>
-          </div>
-        </div>
-
-        <div className="field">
-          <label>本机播放器</label>
-          <div className="hstack">
-            <button type="button" className="btn btn-sm" disabled={detecting} onClick={() => void detect()}>
-              {detecting ? <span className="spin" /> : <Icon name="search" size={14} />} 检测本机播放器
-            </button>
-            {players ? (
-              players.length ? (
-                <span className="fs-12 text-3">找到 {players.length} 个</span>
-              ) : (
-                <span className="fs-12 text-3">
-                  一个都没找到（扫过 PotPlayer / mpv / VLC / MPC-HC / MPC-BE / KMPlayer / SMPlayer
-                  的常见安装路径，也问过 .mkv / .mp4 的默认打开方式），装在别处的话请直接填上面的路径
-                </span>
-              )
-            ) : (
-              <span className="fs-12 text-3">留空时按 PotPlayer → mpv → VLC 的顺序自动找</span>
-            )}
-          </div>
-        </div>
-        {players?.length ? (
-          <div className="list">
-            {players.map((p) => (
-              <div className="list-row" key={p.path}>
-                <div className="list-row-main">
-                  <div className="list-row-title">
-                    {p.name}
-                    {p.source === 'registry' ? (
-                      <span className="tag tag-outline">系统默认打开方式</span>
-                    ) : null}
-                  </div>
-                  <div className="list-row-sub mono truncate" title={p.path}>
-                    {p.path}
-                  </div>
-                </div>
-                {draft.externalPlayer.command === p.path ? (
-                  <span className="tag tag-success">已选</span>
-                ) : (
+        {tab === 'sources' ? (
+          <div className="settings-stack">
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">添加配置源</div>
+                <div className="section-more hstack" style={{ gap: 10 }}>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        externalPlayer: { ...draft.externalPlayer, command: p.path }
-                      })
-                    }
+                    onClick={async () => {
+                      const res = await window.api.spider.reloadJs()
+                      notify(`已重载外置 JS 规则（${res.loaded.length} 个文件）`, 'success')
+                    }}
                   >
-                    用这个
+                    <Icon name="refresh" size={13} /> 重载 JS 规则
                   </button>
-                )}
+                </div>
               </div>
-            ))}
+              <div className="panel">
+                <div className="form-row">
+                  <div className="field" style={{ flex: '0 0 168px' }}>
+                    <label>名称（可选）</label>
+                    <input
+                      className="input"
+                      value={name}
+                      placeholder="留空用配置内名称"
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field grow">
+                    <label>订阅地址 / 本地文件路径</label>
+                    <input
+                      className="input"
+                      value={url}
+                      placeholder="https://example.com/tvbox.json 或 D:\config\api.json"
+                      onChange={(e) => setUrl(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void add()
+                      }}
+                    />
+                  </div>
+                  <button type="button" className="btn" onClick={() => void pick()}>
+                    选择文件…
+                  </button>
+                  <button type="button" className="btn btn-primary" disabled={adding} onClick={() => void add()}>
+                    {adding ? <span className="spin" /> : '+'} 添加
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <div className="settings-stack">
+              <section className="setting-group">
+                <div className="section-head">
+                  <div className="section-title">已添加配置源</div>
+                  <div className="section-more">共 {sources.length} 个</div>
+                </div>
+                <div className="panel">
+                  <div className="list">
+                    {sources.map((source) => (
+                      <div className="list-row" key={source.id}>
+                        <Switch
+                          checked={source.enabled}
+                          onChange={(v) => void toggle(source, v)}
+                          title="启用 / 停用该配置源"
+                        />
+                        {editing?.id === source.id ? (
+                          <>
+                            <div className="field grow">
+                              <input
+                                className="input"
+                                value={editing.name}
+                                placeholder="名称"
+                                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                              />
+                            </div>
+                            <div className="field grow" style={{ flex: 2 }}>
+                              <input
+                                className="input"
+                                value={editing.url}
+                                onChange={(e) => setEditing({ ...editing, url: e.target.value })}
+                              />
+                            </div>
+                            <button type="button" className="btn btn-sm btn-primary" onClick={() => void saveEdit()}>
+                              保存
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <div className="list-row-main">
+                              <div className="list-row-title">
+                                <span className="truncate">{source.name}</span>
+                                <span className="tag tag-outline">{source.kind === 'url' ? '订阅' : '本地'}</span>
+                                {source.error ? <span className="tag tag-danger">异常</span> : null}
+                              </div>
+                              <div className="list-row-sub truncate" title={source.url}>
+                                {source.url}
+                              </div>
+                            </div>
+                            <span className="fs-12 text-3 nowrap">
+                              站点 {source.siteCount} · 直播 {source.liveCount}
+                            </span>
+                            <span className="fs-12 text-3 nowrap">{relativeTime(source.lastSync)}</span>
+                            <div className="list-row-actions">
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={Boolean(syncing[source.id])}
+                                onClick={() => void syncSource(source.id)}
+                              >
+                                {syncing[source.id] ? <span className="spin" /> : <Icon name="refresh" size={13} />} 同步
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setEditing({ id: source.id, name: source.name, url: source.url })}
+                              >
+                                编辑
+                              </button>
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(source)}>
+                                删除
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ))}
+
+                    {!sources.length ? (
+                      <div className="empty" style={{ padding: 24 }}>
+                        <div className="empty-desc">还没有配置源，用上面的表单添加一个吧。</div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {sources.some((s) => s.error) ? (
+                  <div className="banner banner-warn" style={{ marginTop: 12 }}>
+                    <b>同步失败详情：</b>
+                    {sources
+                      .filter((s) => s.error)
+                      .map((s) => `${s.name}：${s.error}`)
+                      .join('　|　')}
+                  </div>
+                ) : null}
+              </section>
+
+              {presets.length ? (
+                <section className="setting-group">
+                  <div className="section-head">
+                    <div className="section-title">内置推荐订阅</div>
+                    <div className="section-more">按需添加，默认不启用</div>
+                  </div>
+                  <div className="panel">
+                    <div className="panel-body-pad">
+                      {presets.map((preset) => (
+                        <div className="preset-row" key={preset.id}>
+                          <div className="grow">
+                            <div className="list-row-title">{preset.name}</div>
+                            <div className="list-row-sub">{preset.desc}</div>
+                          </div>
+                          <span className="tag tag-outline">
+                            {preset.siteCount} 个站点
+                            {preset.liveCount ? ` · ${preset.liveCount} 个直播源` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={addingPreset === preset.id}
+                            onClick={async () => {
+                              setAddingPreset(preset.id)
+                              await addPreset(preset.id)
+                              setAddingPreset('')
+                            }}
+                          >
+                            {addingPreset === preset.id ? <span className="spin" /> : <Icon name="plus" size={13} />}
+                            添加
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
-        <div className="field" style={{ maxWidth: 420 }}>
-          <label>参数模板</label>
-          <input
-            className="input mono"
-            value={(draft.externalPlayer.args ?? []).join(' ')}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                externalPlayer: { ...draft.externalPlayer, args: e.target.value.split(/\s+/).filter(Boolean) }
-              })
-            }
-          />
-        </div>
+        {tab === 'playback' && settings && draft ? (
+          <div className="settings-stack">
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">弹幕</div>
+                <div className="section-more">内置腾讯 / B站 / 爱奇艺 / 优酷直连</div>
+              </div>
+              <div className="panel">
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">默认开启弹幕展示</div>
+                    <div className="setting-row-desc">
+                      点播起播时自动匹配并展示弹幕，播放页内仍可随时开关与调节样式
+                    </div>
+                  </div>
+                  <div className="setting-row-ctrl">
+                    <Switch
+                      checked={settings.danmaku?.enabled ?? true}
+                      onChange={(next) =>
+                        void updateSettings({ danmaku: { ...settings.danmaku, enabled: next } })
+                      }
+                    />
+                  </div>
+                </div>
 
-        <div className="hstack" style={{ marginTop: 14 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!dirty}
-            onClick={() => void onPatch(draft)}
-          >
-            保存设置
-          </button>
-          <button type="button" className="btn" disabled={!dirty} onClick={() => setDraft(settings)}>
-            放弃修改
-          </button>
-        </div>
+                <div className="setting-row setting-row-block">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">自定义弹幕接口地址（可选）</div>
+                    <div className="setting-row-desc">
+                      留空默认并行检索内置腾讯、B站、爱奇艺、优酷弹幕；如需补充海外未引进剧集弹幕，可填入兼容弹弹play v2 协议的 danmu_api 根地址
+                    </div>
+                  </div>
+                  <div className="hstack" style={{ gap: 8, width: '100%' }}>
+                    <input
+                      className="input mono grow"
+                      placeholder="留空使用内置多平台弹幕；例如 https://your-danmu-api/TOKEN"
+                      value={draft.danmakuApiBase}
+                      onChange={(e) => setDraft({ ...draft, danmakuApiBase: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={dmTesting}
+                      onClick={() => void testDanmaku()}
+                    >
+                      {dmTesting ? <span className="spin" /> : null} 测试弹幕源
+                    </button>
+                  </div>
+                  {dmTestMsg ? <div className="field-hint">{dmTestMsg}</div> : null}
+                </div>
+              </div>
+            </section>
+
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">外部播放器</div>
+                <div className="section-more">遇到 Chromium 不支持的编码（如 AC3/DTS）时一键唤起</div>
+              </div>
+              <div className="panel">
+                <div className="setting-row setting-row-block">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">播放器可执行路径</div>
+                    <div className="setting-row-desc">留空时按 PotPlayer → mpv → VLC 顺序自动探测</div>
+                  </div>
+                  <div className="hstack" style={{ gap: 8, width: '100%' }}>
+                    <input
+                      className="input mono grow"
+                      placeholder="留空则自动探测 PotPlayer / mpv / VLC"
+                      value={draft.playerCommand}
+                      onChange={(e) => setDraft({ ...draft, playerCommand: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={detecting}
+                      onClick={() => void detectPlayers()}
+                    >
+                      {detecting ? <span className="spin" /> : <Icon name="search" size={14} />} 检测本机播放器
+                    </button>
+                  </div>
+                  {players ? (
+                    players.length ? (
+                      <div className="list setting-sublist">
+                        {players.map((p) => (
+                          <div className="list-row" key={p.path}>
+                            <div className="list-row-main">
+                              <div className="list-row-title">
+                                {p.name}
+                                {p.source === 'registry' ? (
+                                  <span className="tag tag-outline">系统默认打开方式</span>
+                                ) : null}
+                              </div>
+                              <div className="list-row-sub mono truncate" title={p.path}>
+                                {p.path}
+                              </div>
+                            </div>
+                            {settings.externalPlayer.command === p.path ? (
+                              <span className="tag tag-success">已选</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setDraft({ ...draft, playerCommand: p.path })
+                                  void updateSettings({
+                                    externalPlayer: { ...settings.externalPlayer, command: p.path }
+                                  })
+                                }}
+                              >
+                                用这个
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="field-hint">
+                        未在常见安装路径或 .mkv/.mp4 系统关联中检测到播放器，请手动填入可执行文件路径
+                      </div>
+                    )
+                  ) : null}
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">启动参数模板</div>
+                    <div className="setting-row-desc">
+                      用 <span className="mono">{'{url}'}</span> 代表播放地址，多参数以空格分隔
+                    </div>
+                  </div>
+                  <div className="setting-row-ctrl" style={{ width: 260 }}>
+                    <input
+                      className="input mono"
+                      value={draft.playerArgs}
+                      onChange={(e) => setDraft({ ...draft, playerArgs: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === 'general' && settings && draft ? (
+          <div className="settings-stack">
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">外观</div>
+                <div className="section-more">修改后即时生效</div>
+              </div>
+              <div className="panel">
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">界面密度</div>
+                    <div className="setting-row-desc">控制列表间距与海报卡片尺寸</div>
+                  </div>
+                  <div className="setting-row-ctrl" style={{ width: 180 }}>
+                    <select
+                      className="input"
+                      value={settings.density}
+                      onChange={(e) =>
+                        void updateSettings({ density: e.target.value as AppSettings['density'] })
+                      }
+                    >
+                      <option value="compact">紧凑（推荐）</option>
+                      <option value="comfortable">宽松</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">强调色</div>
+                    <div className="setting-row-desc">用于主按钮、选中标签与播放器主题色</div>
+                  </div>
+                  <div className="setting-row-ctrl hstack" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      type="color"
+                      style={{ width: 44, height: 32, padding: 2 }}
+                      value={settings.accent}
+                      onChange={(e) => void updateSettings({ accent: e.target.value })}
+                    />
+                    <span className="mono fs-12 text-2">{settings.accent}</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">搜索与网络</div>
+                <div className="section-more">站点抓取并发与过滤偏好</div>
+              </div>
+              <div className="panel">
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">搜索结果过滤解说</div>
+                    <div className="setting-row-desc">
+                      默认隐藏采集站中与正片同名同封面的「XX解说 / 速看 / 混剪」条目
+                    </div>
+                  </div>
+                  <div className="setting-row-ctrl">
+                    <Switch
+                      checked={settings.filterCommentary}
+                      onChange={(next) => void updateSettings({ filterCommentary: next })}
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">聚合搜索并发数</div>
+                    <div className="setting-row-desc">同时请求的站点数量，过大可能触发限流（1–32）</div>
+                  </div>
+                  <div className="setting-row-ctrl" style={{ width: 110 }}>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={draft.concurrency}
+                      onChange={(e) =>
+                        setDraft({ ...draft, concurrency: clampInt(e.target.value, 1, 32, 8) })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">请求超时（秒）</div>
+                    <div className="setting-row-desc">单站点搜索与详情接口的最长等待时间（3–120）</div>
+                  </div>
+                  <div className="setting-row-ctrl" style={{ width: 110 }}>
+                    <input
+                      className="input"
+                      type="number"
+                      min={3}
+                      max={120}
+                      value={draft.timeout}
+                      onChange={(e) =>
+                        setDraft({ ...draft, timeout: clampInt(e.target.value, 3, 120, 20) })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row setting-row-block">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">User-Agent</div>
+                    <div className="setting-row-desc">部分站点会校验请求头 UA，访问异常时可调整</div>
+                  </div>
+                  <input
+                    className="input mono"
+                    style={{ width: '100%' }}
+                    value={draft.userAgent}
+                    onChange={(e) => setDraft({ ...draft, userAgent: e.target.value })}
+                  />
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {tab === 'about' ? (
+          <div className="settings-stack">
+            <section className="setting-group">
+              <div className="section-head">
+                <div className="section-title">关于 TVBox Desktop</div>
+                <div className="section-more">
+                  <NavLink to="/sites">查看影视源 →</NavLink>
+                </div>
+              </div>
+              <div className="panel">
+                <div className="kv">
+                  <div className="kv-key">版本</div>
+                  <div className="kv-value mono">v{info?.version ?? '—'}</div>
+                </div>
+                <div className="kv">
+                  <div className="kv-key">运行环境</div>
+                  <div className="kv-value mono">
+                    Electron {info?.electron ?? '—'} · Chromium {info?.chrome ?? '—'} · Node {info?.node ?? '—'}
+                  </div>
+                </div>
+                <div className="kv">
+                  <div className="kv-key">数据目录</div>
+                  <div className="kv-value mono truncate" title={info?.userData}>
+                    {info?.userData ?? '—'}
+                  </div>
+                </div>
+                <div className="kv">
+                  <div className="kv-key">开源组件</div>
+                  <div className="kv-value">Electron · React · ArtPlayer · hls.js · cheerio</div>
+                </div>
+              </div>
+              <div className="banner banner-info" style={{ marginTop: 12 }}>
+                本软件是纯粹的空壳播放器，不内置、不提供、不分发任何影视内容。请自行添加合法的配置源。
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {textDirty && (tab === 'playback' || tab === 'general') && settings ? (
+          <div className="setting-savebar">
+            <span className="fs-13 text-2">有未保存的文本/数值修改</span>
+            <div className="hstack" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDraft(toTextDraft(settings))}
+              >
+                放弃
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => void saveTextDraft()}
+              >
+                保存修改
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
-    </section>
+    </div>
   )
 }
 
