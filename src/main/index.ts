@@ -11,6 +11,14 @@ import type {
   SearchResponse
 } from '@shared/types'
 import { getVodDetail } from './services/detail'
+import {
+  loadDanmakuEpisode,
+  loadDanmakuFromFile,
+  loadDanmakuFromUrl,
+  matchAndLoadDanmaku,
+  searchDanmaku,
+  testDanmakuSource
+} from './services/danmaku'
 import { browseCategory, clearCategoryCache, listCategories } from './services/category'
 import { clearHomeCache, listHomeSections } from './services/home'
 import { clearLiveCache, loadLive } from './services/live'
@@ -358,6 +366,22 @@ function registerIpc(): void {
     return { canceled: false, ...out }
   })
   ipcMain.handle(IPC.spiderReloadJs, () => reloadJsSpiders())
+
+  ipcMain.handle(IPC.danmakuMatch, (_e, input) => matchAndLoadDanmaku(input ?? {}))
+  ipcMain.handle(IPC.danmakuSearch, (_e, keyword: string) => searchDanmaku(String(keyword ?? '')))
+  ipcMain.handle(IPC.danmakuLoad, (_e, input) => loadDanmakuEpisode(input))
+  ipcMain.handle(IPC.danmakuLoadUrl, (_e, url: string) => loadDanmakuFromUrl(String(url ?? '')))
+  ipcMain.handle(IPC.danmakuPickFile, async () => {
+    if (!mainWindow) return null
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择本地弹幕文件',
+      filters: [{ name: '弹幕文件', extensions: ['xml', 'json'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return loadDanmakuFromFile(res.filePaths[0])
+  })
+  ipcMain.handle(IPC.danmakuTest, (_e, apiBase?: string) => testDanmakuSource(apiBase))
 }
 
 void app.whenReady().then(async () => {

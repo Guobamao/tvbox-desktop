@@ -448,6 +448,61 @@ export interface AppSettings {
   window: { width: number; height: number }
   /** 网盘缓存与 4K 播放策略 */
   netdisk: NetdiskSettings
+  /** 弹幕展示与数据源设置 */
+  danmaku: DanmakuSettings
+}
+
+export interface DanmakuSettings {
+  /** 是否默认开启弹幕展示 */
+  enabled: boolean
+  /** 自定义弹幕服务根地址（兼容弹弹play v2 / danmu_api）；留空则使用内置 B站弹幕 */
+  apiBase: string
+  /** 不透明度 0.1 ~ 1 */
+  opacity: number
+  /** 字号 px (16 ~ 36) */
+  fontSize: number
+  /** 显示区域百分比：25 / 50 / 75 / 100 */
+  area: 25 | 50 | 75 | 100
+  /** 弹幕滚动持续时间（秒，3 ~ 10，越小越快） */
+  speed: number
+  /** 防重叠 */
+  antiOverlap: boolean
+  /** 可见模式：0 滚动，1 顶部，2 底部 */
+  modes: Array<0 | 1 | 2>
+}
+
+export interface DanmakuItem {
+  text: string
+  time: number
+  mode: 0 | 1 | 2
+  color: string
+}
+
+export type DanmakuSource = 'dandan' | 'tencent' | 'bilibili' | 'iqiyi' | 'youku'
+
+export interface DanmakuEpisodeOption {
+  id: string
+  title: string
+  source: DanmakuSource
+}
+
+export interface DanmakuAnimeOption {
+  id: string
+  title: string
+  type?: string
+  source: DanmakuSource
+  episodes: DanmakuEpisodeOption[]
+}
+
+export interface DanmakuLoadResult {
+  ok: boolean
+  source: string
+  title?: string
+  episodeTitle?: string
+  animeId?: string
+  episodeId?: string
+  items: DanmakuItem[]
+  error?: string
 }
 
 export interface AppInfo {

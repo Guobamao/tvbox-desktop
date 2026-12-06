@@ -1,6 +1,8 @@
 import Artplayer from 'artplayer'
+import artplayerPluginDanmuku from 'artplayer-plugin-danmuku'
+import type { Option as DanmukuOption, Result as DanmukuPlugin } from 'artplayer-plugin-danmuku'
 import Hls from 'hls.js'
-import type { SubtitleTrack } from '@shared/types'
+import type { DanmakuItem, DanmakuSettings, SubtitleTrack } from '@shared/types'
 import { isHls } from '@/utils/media'
 
 /**
@@ -115,6 +117,43 @@ export interface ArtOptions {
   subtitles?: SubtitleTrack[]
   /** 探测到 MKV/HEVC 有声黑屏（videoWidth === 0）时回调 */
   onVideoNoFrame?: () => void
+  /** 点播弹幕展示配置（直播不传） */
+  danmaku?: {
+    items?: DanmakuItem[]
+    settings: DanmakuSettings
+    onSettingsChange?: (patch: Partial<DanmakuSettings>) => void
+  }
+}
+
+function areaToMargin(area: DanmakuSettings['area']): [number, `${number}%`] {
+  if (area === 25) return [10, '75%']
+  if (area === 75) return [10, '25%']
+  if (area === 100) return [10, '5%']
+  return [10, '50%']
+}
+
+function marginToArea(margin?: DanmukuOption['margin']): DanmakuSettings['area'] | undefined {
+  const bottom = margin?.[1]
+  if (typeof bottom === 'string' && bottom.endsWith('%')) {
+    const pct = Number.parseFloat(bottom)
+    if (pct >= 65) return 25
+    if (pct >= 38) return 50
+    if (pct >= 15) return 75
+    return 100
+  }
+  return undefined
+}
+
+/** 运行时向已挂载的 Artplayer 实例注入或切换弹幕列表，不重建视频流 */
+export function loadArtDanmaku(art: Artplayer | null, items: DanmakuItem[]): void {
+  if (!art) return
+  const plugin = (art.plugins as Record<string, unknown>)['artplayerPluginDanmuku'] as
+    | DanmukuPlugin
+    | undefined
+  if (!plugin?.load) return
+  // 必须先更新 config 再无参 load()，才会清空旧队列并替换，避免旧弹幕残留叠加
+  plugin.config({ danmuku: items })
+  void plugin.load()
 }
 
 export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
@@ -163,6 +202,24 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
             encoding: 'utf-8',
             escape: false
           }
+        }
+      : {}),
+    ...(!opts.live && opts.danmaku
+      ? {
+          plugins: [
+            artplayerPluginDanmuku({
+              danmuku: opts.danmaku.items ?? [],
+              emitter: false,
+              visible: opts.danmaku.settings.enabled,
+              opacity: opts.danmaku.settings.opacity,
+              fontSize: opts.danmaku.settings.fontSize,
+              speed: opts.danmaku.settings.speed,
+              margin: areaToMargin(opts.danmaku.settings.area),
+              antiOverlap: opts.danmaku.settings.antiOverlap,
+              modes: opts.danmaku.settings.modes,
+              synchronousPlayback: true
+            })
+          ]
         }
       : {}),
     layers: [
@@ -262,6 +319,27 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       if (art.video && art.video.videoWidth === 0) {
         opts.onVideoNoFrame?.()
       }
+    })
+  }
+
+  // 同步用户在播放器内调整的弹幕开关与样式偏好到持久化设置
+  if (!opts.live && opts.danmaku?.onSettingsChange) {
+    const onChange = opts.danmaku.onSettingsChange
+    const bus = art as unknown as { on: (event: string, cb: (arg?: unknown) => void) => void }
+    bus.on('artplayerPluginDanmuku:hide', () => onChange({ enabled: false }))
+    bus.on('artplayerPluginDanmuku:show', () => onChange({ enabled: true }))
+    bus.on('artplayerPluginDanmuku:config', (raw) => {
+      const cfg = raw as DanmukuOption | undefined
+      if (!cfg) return
+      const patch: Partial<DanmakuSettings> = {}
+      if (typeof cfg.opacity === 'number') patch.opacity = Math.round(cfg.opacity * 100) / 100
+      if (typeof cfg.fontSize === 'number') patch.fontSize = Math.round(cfg.fontSize)
+      if (typeof cfg.speed === 'number') patch.speed = Math.round(cfg.speed)
+      if (typeof cfg.antiOverlap === 'boolean') patch.antiOverlap = cfg.antiOverlap
+      if (Array.isArray(cfg.modes)) patch.modes = cfg.modes
+      const area = marginToArea(cfg.margin)
+      if (area) patch.area = area
+      if (Object.keys(patch).length) onChange(patch)
     })
   }
   return art

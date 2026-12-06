@@ -72,7 +72,14 @@ export const IPC = {
   netdiskExportConfig: 'netdisk:export-config',
   netdiskImportConfig: 'netdisk:import-config',
 
-  spiderReloadJs: 'spider:reload-js'
+  spiderReloadJs: 'spider:reload-js',
+
+  danmakuMatch: 'danmaku:match',
+  danmakuSearch: 'danmaku:search',
+  danmakuLoad: 'danmaku:load',
+  danmakuLoadUrl: 'danmaku:load-url',
+  danmakuPickFile: 'danmaku:pick-file',
+  danmakuTest: 'danmaku:test'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

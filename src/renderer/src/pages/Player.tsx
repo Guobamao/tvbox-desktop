@@ -1,12 +1,20 @@
 import Artplayer from 'artplayer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import type { ParseResult, SubtitleTrack } from '@shared/types'
+import type {
+  DanmakuAnimeOption,
+  DanmakuItem,
+  DanmakuLoadResult,
+  DanmakuSettings,
+  DanmakuSource,
+  ParseResult,
+  SubtitleTrack
+} from '@shared/types'
 import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
 import { detailKey, useApp } from '@/store/useApp'
-import { createArt } from '@/utils/artplayer'
+import { createArt, loadArtDanmaku } from '@/utils/artplayer'
 import { formatBytes, formatClock } from '@/utils/format'
 import { extractEpisodeNumber, isDirectMedia, isNetdiskUri, matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
 
@@ -23,6 +31,7 @@ export function Player(): JSX.Element {
   const details = useApp((s) => s.details)
   const loadDetail = useApp((s) => s.loadDetail)
   const settings = useApp((s) => s.settings)
+  const updateSettings = useApp((s) => s.updateSettings)
   const notify = useApp((s) => s.notify)
   const recordHistory = useApp((s) => s.recordHistory)
 
@@ -30,6 +39,23 @@ export function Player(): JSX.Element {
   const artRef = useRef<Artplayer | null>(null)
   /** 同一集播放失败时最多自动切一次线路，避免循环切线 */
   const autoSwitchedEpRef = useRef('')
+  const danmakuItemsRef = useRef<DanmakuItem[]>([])
+  const lockedAnimeRef = useRef<{
+    vodKey: string
+    animeId: string
+    source: DanmakuSource
+  } | null>(null)
+  const danmakuSettingsRef = useRef<DanmakuSettings>({
+    enabled: true,
+    apiBase: '',
+    opacity: 0.8,
+    fontSize: 22,
+    area: 50,
+    speed: 7,
+    antiOverlap: true,
+    modes: [0, 1, 2]
+  })
+  if (settings?.danmaku) danmakuSettingsRef.current = settings.danmaku
 
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -41,6 +67,22 @@ export function Player(): JSX.Element {
   const [resolved, setResolved] = useState<ParseResult | null>(null)
   const [codecWarn, setCodecWarn] = useState(false)
   const [authError, setAuthError] = useState(false)
+
+  // 弹幕状态与手动匹配弹窗
+  const [dmLoading, setDmLoading] = useState(false)
+  const [dmInfo, setDmInfo] = useState<{
+    count: number
+    source: string
+    label: string
+    error?: string
+  }>({ count: 0, source: '', label: '' })
+  const [dmModalOpen, setDmModalOpen] = useState(false)
+  const [dmKeyword, setDmKeyword] = useState('')
+  const [dmSearching, setDmSearching] = useState(false)
+  const [dmAnimes, setDmAnimes] = useState<DanmakuAnimeOption[]>([])
+  const [dmSelectedAnimeId, setDmSelectedAnimeId] = useState('')
+  const [dmUrlInput, setDmUrlInput] = useState('')
+  const [dmActionBusy, setDmActionBusy] = useState(false)
 
   const detail = details[detailKey(siteKey, vodId)]
   const site = sites.find((s) => s.key === siteKey)
@@ -179,6 +221,15 @@ export function Player(): JSX.Element {
         referer,
         accent: settings?.accent,
         subtitles,
+        danmaku: {
+          items: danmakuItemsRef.current,
+          settings: danmakuSettingsRef.current,
+          onSettingsChange: (patch) => {
+            const next = { ...danmakuSettingsRef.current, ...patch }
+            danmakuSettingsRef.current = next
+            void updateSettings({ danmaku: next })
+          }
+        },
         onVideoNoFrame: () => {
           if (!fallbackToTranscode('原画编码暂不支持内嵌解码')) setCodecWarn(true)
         }
@@ -276,6 +327,142 @@ export function Player(): JSX.Element {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episode?.url, referer, settings?.accent])
+
+  const applyDanmakuResult = useCallback((res: DanmakuLoadResult): void => {
+    danmakuItemsRef.current = res.items
+    loadArtDanmaku(artRef.current, res.items)
+    const label = [res.title, res.episodeTitle].filter(Boolean).join(' · ')
+    setDmInfo({
+      count: res.items.length,
+      source: res.source,
+      label,
+      error: res.ok ? undefined : res.error
+    })
+  }, [])
+
+  // 后台异步自动匹配当前集弹幕，不阻塞视频起播
+  useEffect(() => {
+    const title = detail?.vod_name?.trim()
+    if (!title || !episode?.url) return
+    let alive = true
+    danmakuItemsRef.current = []
+    loadArtDanmaku(artRef.current, [])
+    setDmLoading(true)
+    setDmInfo({ count: 0, source: '', label: '' })
+
+    const curVodKey = detailKey(siteKey, vodId)
+    const locked = lockedAnimeRef.current?.vodKey === curVodKey ? lockedAnimeRef.current : null
+
+    void window.api.danmaku
+      .match({
+        title,
+        epName: episode.name,
+        epIndex,
+        animeId: locked?.animeId,
+        source: locked?.source
+      })
+      .then((res) => {
+        if (!alive) return
+        applyDanmakuResult(res)
+      })
+      .catch(() => {
+        if (alive) setDmInfo({ count: 0, source: '', label: '', error: '弹幕匹配失败' })
+      })
+      .finally(() => {
+        if (alive) setDmLoading(false)
+      })
+
+    return () => {
+      alive = false
+    }
+  }, [detail?.vod_name, episode?.url, episode?.name, epIndex, siteKey, vodId, applyDanmakuResult])
+
+  const runDmSearch = useCallback(async (kw: string): Promise<void> => {
+    const q = kw.trim()
+    if (!q) return
+    setDmSearching(true)
+    try {
+      const list = await window.api.danmaku.search(q)
+      setDmAnimes(list)
+      setDmSelectedAnimeId(list[0]?.id ?? '')
+    } catch (err) {
+      notify(`弹幕搜索失败：${(err as Error).message}`, 'danger')
+    } finally {
+      setDmSearching(false)
+    }
+  }, [notify])
+
+  const openDmModal = useCallback((): void => {
+    const kw = detail?.vod_name?.trim() ?? ''
+    setDmKeyword(kw)
+    setDmModalOpen(true)
+    if (kw && !dmAnimes.length) void runDmSearch(kw)
+  }, [detail?.vod_name, dmAnimes.length, runDmSearch])
+
+  const pickDmEpisode = useCallback(
+    async (anime: DanmakuAnimeOption, epId: string, epTitle: string): Promise<void> => {
+      setDmActionBusy(true)
+      try {
+        const res = await window.api.danmaku.load({
+          source: anime.source,
+          episodeId: epId,
+          title: anime.title,
+          episodeTitle: epTitle,
+          animeId: anime.id
+        })
+        applyDanmakuResult(res)
+        lockedAnimeRef.current = {
+          vodKey: detailKey(siteKey, vodId),
+          animeId: anime.id,
+          source: anime.source
+        }
+        if (res.ok) {
+          notify(`已加载 ${res.items.length} 条弹幕（${anime.title} · ${epTitle}）`, 'success')
+          setDmModalOpen(false)
+        } else {
+          notify(res.error ?? '该集暂无弹幕', 'warn')
+        }
+      } finally {
+        setDmActionBusy(false)
+      }
+    },
+    [applyDanmakuResult, notify, siteKey, vodId]
+  )
+
+  const importLocalDm = useCallback(async (): Promise<void> => {
+    setDmActionBusy(true)
+    try {
+      const res = await window.api.danmaku.pickFile()
+      if (!res) return
+      applyDanmakuResult(res)
+      if (res.ok) {
+        notify(`已导入本地弹幕 ${res.items.length} 条`, 'success')
+        setDmModalOpen(false)
+      } else {
+        notify(res.error ?? '未解析到有效弹幕', 'warn')
+      }
+    } finally {
+      setDmActionBusy(false)
+    }
+  }, [applyDanmakuResult, notify])
+
+  const loadDmUrl = useCallback(async (): Promise<void> => {
+    const u = dmUrlInput.trim()
+    if (!u) return
+    setDmActionBusy(true)
+    try {
+      const res = await window.api.danmaku.loadUrl(u)
+      applyDanmakuResult(res)
+      if (res.ok) {
+        notify(`已加载链接弹幕 ${res.items.length} 条`, 'success')
+        setDmModalOpen(false)
+      } else {
+        notify(res.error ?? '未解析到有效弹幕', 'warn')
+      }
+    } finally {
+      setDmActionBusy(false)
+    }
+  }, [dmUrlInput, applyDanmakuResult, notify])
 
   const openExternal = useCallback(async (): Promise<void> => {
     if (!episode) return
@@ -449,6 +636,15 @@ export function Player(): JSX.Element {
               下一集 <Icon name="chevron-right" size={13} />
             </button>
             <span className="grow" />
+            <button
+              type="button"
+              className="btn btn-sm"
+              title={dmInfo.label ? `${dmInfo.source} · ${dmInfo.label}` : '手动匹配或导入本地弹幕'}
+              onClick={openDmModal}
+            >
+              {dmLoading ? <span className="spin" /> : null}
+              弹幕{dmLoading ? '匹配中…' : dmInfo.count > 0 ? ` (${dmInfo.count})` : ''}
+            </button>
             <button type="button" className="btn btn-sm" onClick={() => void openExternal()}>
               <Icon name="external" size={13} /> 外部播放器{resolved?.streamToken ? ' (4K原画)' : ''}
             </button>
@@ -600,6 +796,131 @@ export function Player(): JSX.Element {
           </div>
         </aside>
       </div>
+
+      {dmModalOpen ? (
+        <div className="modal-backdrop" onClick={() => setDmModalOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 620, width: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <div className="modal-title">弹幕匹配与导入</div>
+              <button type="button" className="btn btn-sm" onClick={() => setDmModalOpen(false)}>
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+
+            <div className="banner banner-info" style={{ marginBottom: 12 }}>
+              {dmInfo.count > 0
+                ? `当前已加载 ${dmInfo.count} 条（${dmInfo.source}${dmInfo.label ? ` · ${dmInfo.label}` : ''}）`
+                : dmInfo.error || '当前未加载弹幕，可搜索剧集或导入本地 XML 文件'}
+            </div>
+
+            <form
+              className="hstack"
+              style={{ gap: 8, marginBottom: 12 }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                void runDmSearch(dmKeyword)
+              }}
+            >
+              <input
+                className="input grow"
+                placeholder="输入片名搜索弹幕库…"
+                value={dmKeyword}
+                onChange={(e) => setDmKeyword(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary"
+                disabled={dmSearching || !dmKeyword.trim()}
+              >
+                {dmSearching ? <span className="spin" /> : <Icon name="search" size={13} />} 搜索
+              </button>
+            </form>
+
+            {dmAnimes.length ? (
+              <>
+                <div className="chips" style={{ marginBottom: 10, maxHeight: 84, overflowY: 'auto' }}>
+                  {dmAnimes.map((a) => (
+                    <button
+                      key={`${a.source}-${a.id}`}
+                      type="button"
+                      className={`chip ${dmSelectedAnimeId === a.id ? 'active' : ''}`}
+                      onClick={() => setDmSelectedAnimeId(a.id)}
+                    >
+                      {a.title}
+                      {a.type ? <span className="chip-count">{a.type}</span> : null}
+                    </button>
+                  ))}
+                </div>
+                {(() => {
+                  const chosen = dmAnimes.find((a) => a.id === dmSelectedAnimeId) ?? dmAnimes[0]
+                  if (!chosen) return null
+                  return (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))',
+                        gap: 6,
+                        maxHeight: 210,
+                        overflowY: 'auto',
+                        padding: 2,
+                        marginBottom: 12
+                      }}
+                    >
+                      {chosen.episodes.map((ep) => (
+                        <button
+                          key={ep.id}
+                          type="button"
+                          className="episode episode-sm"
+                          disabled={dmActionBusy}
+                          title={ep.title}
+                          onClick={() => void pickDmEpisode(chosen, ep.id, ep.title)}
+                        >
+                          {ep.title}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                })()}
+              </>
+            ) : !dmSearching ? (
+              <div className="fs-12 text-3" style={{ marginBottom: 12 }}>
+                暂未搜到匹配剧目，可缩短关键词重试（或在设置页配置自定义 danmu_api 地址）
+              </div>
+            ) : null}
+
+            <div className="divider" />
+
+            <div className="hstack" style={{ gap: 8, marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={dmActionBusy}
+                onClick={() => void importLocalDm()}
+              >
+                导入本地 XML / JSON
+              </button>
+              <input
+                className="input grow"
+                placeholder="或粘贴 B站 XML / 弹幕接口直链…"
+                value={dmUrlInput}
+                onChange={(e) => setDmUrlInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={dmActionBusy || !dmUrlInput.trim()}
+                onClick={() => void loadDmUrl()}
+              >
+                加载链接
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -6,6 +6,9 @@ import type {
   CategoryBucket,
   CategoryPage,
   ConfigSource,
+  DanmakuAnimeOption,
+  DanmakuLoadResult,
+  DanmakuSource,
   SourcePresetInfo,
   FavoriteItem,
   HistoryItem,
@@ -185,6 +188,31 @@ const api = {
 
   spider: {
     reloadJs: (): Promise<{ loaded: string[] }> => ipcRenderer.invoke(IPC.spiderReloadJs)
+  },
+
+  danmaku: {
+    match: (input: {
+      title: string
+      epName?: string
+      epIndex?: number
+      animeId?: string
+      source?: DanmakuSource
+    }): Promise<DanmakuLoadResult> => ipcRenderer.invoke(IPC.danmakuMatch, input),
+    search: (keyword: string): Promise<DanmakuAnimeOption[]> =>
+      ipcRenderer.invoke(IPC.danmakuSearch, keyword),
+    load: (input: {
+      source: DanmakuSource
+      episodeId: string
+      title?: string
+      episodeTitle?: string
+      animeId?: string
+    }): Promise<DanmakuLoadResult> => ipcRenderer.invoke(IPC.danmakuLoad, input),
+    loadUrl: (url: string): Promise<DanmakuLoadResult> =>
+      ipcRenderer.invoke(IPC.danmakuLoadUrl, url),
+    pickFile: (): Promise<DanmakuLoadResult | null> =>
+      ipcRenderer.invoke(IPC.danmakuPickFile),
+    test: (apiBase?: string): Promise<TestResult> =>
+      ipcRenderer.invoke(IPC.danmakuTest, apiBase)
   }
 }
 
