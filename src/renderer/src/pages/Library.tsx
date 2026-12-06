@@ -191,22 +191,26 @@ export function Library(): JSX.Element {
           </div>
         </div>
         <div className="page-actions">
-          <div className="chips">
+          <div className="settings-tabs" role="tablist" aria-label="收藏与历史切换">
             <button
               type="button"
-              className={`chip${tab === 'favorites' ? ' active' : ''}`}
+              role="tab"
+              aria-selected={tab === 'favorites'}
+              className={`settings-tab${tab === 'favorites' ? ' active' : ''}`}
               onClick={() => setTab('favorites')}
             >
-              收藏
-              <span className="chip-count">{favorites.length}</span>
+              <span>收藏</span>
+              <span className="settings-tab-count">{favorites.length}</span>
             </button>
             <button
               type="button"
-              className={`chip${tab === 'history' ? ' active' : ''}`}
+              role="tab"
+              aria-selected={tab === 'history'}
+              className={`settings-tab${tab === 'history' ? ' active' : ''}`}
               onClick={() => setTab('history')}
             >
-              观看历史
-              <span className="chip-count">{history.length}</span>
+              <span>观看历史</span>
+              <span className="settings-tab-count">{history.length}</span>
             </button>
           </div>
           {tab === 'favorites' && favorites.length ? (

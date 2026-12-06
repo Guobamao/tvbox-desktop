@@ -502,58 +502,60 @@ export function Live(): JSX.Element {
               </div>
             ) : null}
 
-            <div className="live-channels-head">
-              <span>
-                共 {channels.length} 个频道
-                {hidden.length ? ` · 其中 ${hidden.length} 个没探到可用线路` : ''}
-              </span>
-              <span className="grow" />
-              {hidden.length || showDead ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowDead((v) => !v)}
-                >
-                  {showDead ? `隐藏这 ${hidden.length} 个不可用` : `显示 ${hidden.length} 个不可用`}
-                </button>
-              ) : null}
-            </div>
-
-            <div className="live-channels">
-              {shown.map((c) => {
-                const h = healthOf(
-                  c.urls.map((u) => u.url),
-                  health
-                )
-                const dead = h.ok === 0 && h.unknown === 0
-                return (
+            <div className="panel panel-body-pad live-channels-panel">
+              <div className="live-channels-head">
+                <span>
+                  共 {channels.length} 个频道
+                  {hidden.length ? ` · 其中 ${hidden.length} 个没探到可用线路` : ''}
+                </span>
+                <span className="grow" />
+                {hidden.length || showDead ? (
                   <button
                     type="button"
-                    key={`${c.group}::${c.name}`}
-                    className={`live-channel${picked?.name === c.name ? ' active' : ''}${dead ? ' is-dead' : ''}`}
-                    title={h.ok ? `${h.ok} 条线路已确认可用` : undefined}
-                    onClick={() => void play(c)}
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowDead((v) => !v)}
                   >
-                    <span className="live-channel-name truncate">{c.name}</span>
-                    {dead ? (
-                      <span className="live-channel-lines live-channel-dead">不可用</span>
-                    ) : c.urls.length > 1 ? (
-                      <span className="live-channel-lines">
-                        {h.ok ? `${h.ok}/${c.urls.length} 线` : `${c.urls.length} 线`}
-                      </span>
-                    ) : null}
+                    {showDead ? `隐藏这 ${hidden.length} 个不可用` : `显示 ${hidden.length} 个不可用`}
                   </button>
-                )
-              })}
-              {!shown.length ? (
-                <div className="field-hint">
-                  {kw
-                    ? '没有匹配的频道。'
-                    : hidden.length
-                      ? `这个分组下 ${hidden.length} 个频道都没探到可用线路，可以点上面的「显示」看看。`
-                      : '这个分组下没有频道。'}
-                </div>
-              ) : null}
+                ) : null}
+              </div>
+
+              <div className="live-channels">
+                {shown.map((c) => {
+                  const h = healthOf(
+                    c.urls.map((u) => u.url),
+                    health
+                  )
+                  const dead = h.ok === 0 && h.unknown === 0
+                  return (
+                    <button
+                      type="button"
+                      key={`${c.group}::${c.name}`}
+                      className={`live-channel${picked?.name === c.name ? ' active' : ''}${dead ? ' is-dead' : ''}`}
+                      title={h.ok ? `${h.ok} 条线路已确认可用` : undefined}
+                      onClick={() => void play(c)}
+                    >
+                      <span className="live-channel-name truncate">{c.name}</span>
+                      {dead ? (
+                        <span className="live-channel-lines live-channel-dead">不可用</span>
+                      ) : c.urls.length > 1 ? (
+                        <span className="live-channel-lines">
+                          {h.ok ? `${h.ok}/${c.urls.length} 线` : `${c.urls.length} 线`}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+                {!shown.length ? (
+                  <div className="field-hint">
+                    {kw
+                      ? '没有匹配的频道。'
+                      : hidden.length
+                        ? `这个分组下 ${hidden.length} 个频道都没探到可用线路，可以点上面的「显示」看看。`
+                        : '这个分组下没有频道。'}
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         </div>

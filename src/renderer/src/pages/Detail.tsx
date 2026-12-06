@@ -342,33 +342,39 @@ export function Detail(): JSX.Element {
             </button>
           </div>
 
-          {detail.lines.length > 1 ? (
-            <div className="chips">
-              {detail.lines.map((l, i) => (
-                <button
-                  key={`${l.name}-${i}`}
-                  type="button"
-                  className={`chip ${i === lineIndex ? 'active' : ''}`}
-                  onClick={() => setLineIndex(i)}
-                >
-                  {l.name}
-                  <span className="chip-count">{l.episodes.length}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <div className="panel panel-body-pad detail-episodes-panel">
+            {detail.lines.length > 1 ? (
+              <div className="chips">
+                {detail.lines.map((l, i) => (
+                  <button
+                    key={`${l.name}-${i}`}
+                    type="button"
+                    className={`chip ${i === lineIndex ? 'active' : ''}`}
+                    onClick={() => setLineIndex(i)}
+                  >
+                    {l.name}
+                    <span className="chip-count">{l.episodes.length}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
-          <div className={`episode-grid ${episodes.some((e) => e.name.length > 18) ? 'episode-grid-wide' : ''}`}>
-            {episodes.map((ep) => (
-              <Link
-                key={`${ep.index}-${ep.url}`}
-                className="episode"
-                to={`/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/${ep.index}`}
-                title={ep.size ? `${ep.name} · ${formatBytes(ep.size)}` : ep.name}
-              >
-                {ep.name}
-              </Link>
-            ))}
+            <div className={`episode-grid ${episodes.some((e) => e.name.length > 18) ? 'episode-grid-wide' : ''}`}>
+              {episodes.map((ep) => {
+                const isResume =
+                  resumeInfo?.lineIndex === lineIndex && resumeInfo.epIndex === ep.index
+                return (
+                  <Link
+                    key={`${ep.index}-${ep.url}`}
+                    className={`episode${isResume ? ' active' : ''}`}
+                    to={`/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/${ep.index}`}
+                    title={ep.size ? `${ep.name} · ${formatBytes(ep.size)}` : ep.name}
+                  >
+                    {ep.name}
+                  </Link>
+                )
+              })}
+            </div>
           </div>
         </div>
       ) : null}

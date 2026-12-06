@@ -180,7 +180,7 @@ export function Sites(): JSX.Element {
           {filtered.map((site) => {
             const h = health[site.key]
             return (
-              <div className="list-row" key={site.key}>
+              <div className={`list-row${site.enabled ? '' : ' is-muted'}`} key={site.key}>
                 <Switch
                   checked={site.enabled}
                   disabled={Boolean(site.unsupported)}
@@ -197,9 +197,7 @@ export function Sites(): JSX.Element {
                       <span className="tag tag-outline">仅浏览</span>
                     ) : null}
                   </div>
-                  <div className="list-row-sub">
-                    <span className="site-key">{site.key}</span>
-                    <span style={{ margin: '0 8px' }}>·</span>
+                  <div className="list-row-sub truncate" title={`${site.key} · ${site.activeSite || site.sites?.[0] || site.api}`}>
                     {site.unsupported ? (
                       <span style={{ color: 'var(--warn)' }}>{site.unsupported}</span>
                     ) : site.sites?.length ? (
