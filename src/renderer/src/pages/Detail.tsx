@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
-import { detailKey, findSourceGroup, libraryKey, toFavoriteInput, useApp } from '@/store/useApp'
+import { detailKey, libraryKey, toFavoriteInput, useApp } from '@/store/useApp'
 import { formatBytes } from '@/utils/format'
 import { pickPlayableLine } from '@/utils/media'
 
@@ -23,7 +23,6 @@ export function Detail(): JSX.Element {
   const loadDetail = useApp((s) => s.loadDetail)
   const searchResults = useApp((s) => s.search.results)
   const browseResults = useApp((s) => s.browse.results)
-  const filterCommentary = useApp((s) => s.settings?.filterCommentary ?? true)
   const favorites = useApp((s) => s.favorites)
   const history = useApp((s) => s.history)
   const toggleFavorite = useApp((s) => s.toggleFavorite)
@@ -110,21 +109,6 @@ export function Detail(): JSX.Element {
     () => (line ? (reversed ? [...line.episodes].reverse() : line.episodes) : []),
     [line, reversed]
   )
-
-  /**
-   * 同一部影片的全部片源。搜索结果里归一化片名相同的就是同一部，
-   * 当前这条永远排在第一个（即使它没出现在搜索结果里）。
-   */
-  const sources = useMemo(() => {
-    if (!detail) return []
-    const siteNames = new Map(sites.map((s) => [s.key, s.name]))
-    return findSourceGroup(
-      crossResults,
-      { siteKey, vodId, vodName: detail.vod_name },
-      siteNames,
-      filterCommentary
-    )
-  }, [crossResults, detail, siteKey, vodId, sites, filterCommentary])
 
   if (loading && !detail) {
     return (
@@ -290,92 +274,35 @@ export function Detail(): JSX.Element {
             </div>
           )}
 
-          {detail.netdiskNotices?.length ? (
-            <div className="banner banner-info" style={{ marginTop: 8 }}>
-              <div>
-                {detail.netdiskNotices.map((n, idx) => (
-                  <div key={`${n.provider}-${idx}`}>
-                    {n.message}
-                    {(n.reason === 'unauthenticated' || n.reason === 'expired') && (
-                      <>
-                        {' · '}
-                        <Link to="/netdisk" style={{ fontWeight: 600 }}>
-                          前往网盘账号登录 →
-                        </Link>
-                      </>
-                    )}
-                  </div>
-                ))}
+          {(() => {
+            const notices = detail.lines.length
+              ? (detail.netdiskNotices ?? []).filter(
+                  (n) => n.reason === 'unauthenticated' || n.reason === 'expired'
+                )
+              : (detail.netdiskNotices ?? [])
+            if (!notices.length) return null
+            return (
+              <div className="banner banner-info" style={{ marginTop: 8 }}>
+                <div>
+                  {notices.map((n, idx) => (
+                    <div key={`${n.provider}-${idx}`}>
+                      {n.message}
+                      {(n.reason === 'unauthenticated' || n.reason === 'expired') && (
+                        <>
+                          {' · '}
+                          <Link to="/netdisk" style={{ fontWeight: 600 }}>
+                            前往网盘账号登录 →
+                          </Link>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : null}
-
-          {sources.length > 1 ? (
-            <div className="detail-alts">
-              <span className="text-3 fs-12">还有 {sources.length - 1} 个片源</span>
-              <Link className="detail-alts-jump" to="#source-picker" onClick={(e) => {
-                e.preventDefault()
-                document.getElementById('source-picker')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              }}>
-                在下面选一个片源
-              </Link>
-            </div>
-          ) : null}
+            )
+          })()}
         </div>
       </div>
-
-      {sources.length > 1 ? (
-        <div className="section" id="source-picker">
-          <div className="section-head">
-            <div className="section-title">选择片源</div>
-            <span className="text-3 fs-12">
-              同一部影片在 {sources.length} 个站点上都有，点一下换源，选集进度会重新加载
-            </span>
-          </div>
-          <div className="source-list">
-            {sources.map((v) => {
-              const active = v.siteKey === siteKey && v.vod_id === vodId
-              const body = (
-                <>
-                  <span className={`source-icon ${active ? 'on' : ''}`}>
-                    <Icon name={active ? 'check' : 'play'} size={14} />
-                  </span>
-                  <div className="source-main">
-                    <div className="source-name">
-                      {v.siteName}
-                      {active ? <span className="tag tag-accent">正在看</span> : null}
-                    </div>
-                    <div className="source-sub">
-                      {v.vod_remarks || (active ? '当前来源' : '点一下切到这个来源')}
-                      {v.vod_name && v.vod_name !== detail.vod_name ? (
-                        <span className="source-alias">该源片名：{v.vod_name}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                  {active ? null : (
-                    <span className="source-go">
-                      切换 <Icon name="chevron-right" size={13} />
-                    </span>
-                  )}
-                </>
-              )
-              return active ? (
-                <div key={`${v.siteKey}::${v.vod_id}`} className="source-item active">
-                  {body}
-                </div>
-              ) : (
-                <Link
-                  key={`${v.siteKey}::${v.vod_id}`}
-                  className="source-item"
-                  to={`/detail/${encodeURIComponent(v.siteKey)}/${encodeURIComponent(v.vod_id)}`}
-                >
-                  {body}
-                </Link>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
 
       {detail.lines.length ? (
         <div className="section">
