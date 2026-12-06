@@ -6,7 +6,7 @@ import type { NetdiskPlayResolved } from '../netdisk/types'
 import type { SpiderAdapter, SpiderCategoryResult, SpiderHomeResult } from '../spider'
 import { firstPlayable, unwrapLocalProxy } from './playUrl'
 import { pickShares } from './shareExtract'
-import { cleanText, parseClasses, parseVodCards, pickAttr } from './wogg'
+import { cleanText, parseClasses, parseDetailMeta, parseVodCards, pickAttr } from './wogg'
 
 interface FishExtConfig {
   paths?: {
@@ -114,9 +114,7 @@ export const fishcloudSpider: SpiderAdapter = {
       ]),
       baseUrl
     )
-    const content = cleanText(
-      $('.module-info-introduction-content, .vod_content, .detail-content').first().text()
-    )
+    const meta = parseDetailMeta($)
 
     const shares = await pickShares($, html, baseUrl, vodId, site.timeout)
     const { lines, notices } = await resolveSharesToLines(shares)
@@ -125,17 +123,10 @@ export const fishcloudSpider: SpiderAdapter = {
       vod_id: vodId,
       vod_name: name,
       vod_pic: pic,
-      vod_remarks: cleanText($('.module-info-tag-link').first().text()),
-      vod_year: '',
-      vod_area: '',
-      vod_actor: '',
-      vod_director: '',
-      type_name: '',
-      vod_score: '',
+      ...meta,
       siteKey: site.key,
       siteName: site.name,
       sourceId: site.sourceId,
-      vod_content: content,
       lines,
       netdiskNotices: notices.length ? notices : undefined
     }

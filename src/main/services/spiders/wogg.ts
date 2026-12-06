@@ -120,6 +120,93 @@ export function parseClasses($: cheerio.CheerioAPI): SiteClass[] {
   return classes
 }
 
+export function parseDetailMeta($: cheerio.CheerioAPI): {
+  vod_remarks: string
+  vod_year: string
+  vod_area: string
+  vod_actor: string
+  vod_director: string
+  type_name: string
+  vod_score: string
+  vod_content: string
+} {
+  let vod_remarks = cleanText($('.module-info-tag-link').first().text())
+  let vod_year = ''
+  let vod_area = ''
+  let vod_actor = ''
+  let vod_director = ''
+  let type_name = ''
+  let vod_score = ''
+  let vod_content = cleanText(
+    $('.module-info-introduction-content, .vod_content, .detail-content').first().text()
+  )
+
+  const auxTags = $('.video-info-aux a, .module-info-tag-link a')
+    .map((_i, el) => cleanText($(el).text()))
+    .get()
+    .filter(Boolean)
+  if (auxTags.length) {
+    const yearIdx = auxTags.findIndex((t) => /^(19|20)\d{2}$/.test(t))
+    if (yearIdx >= 0) {
+      vod_year = auxTags[yearIdx]
+      if (auxTags[yearIdx + 1]) vod_area = auxTags[yearIdx + 1]
+    }
+    const types = auxTags.filter((t, i) => i !== yearIdx && (yearIdx < 0 || i !== yearIdx + 1))
+    if (types.length) type_name = types.slice(0, 3).join(' / ')
+  }
+
+  $('.video-info-items, .module-info-item').each((_i, el) => {
+    const row = $(el)
+    const label = cleanText(
+      row.find('.video-info-itemtitle, .module-info-item-title').first().text()
+    )
+    if (!label) return
+    const valNode = row.find('.video-info-item, .module-info-item-content').first()
+    if (!valNode.length) return
+
+    const joinLinks = (): string => {
+      const links = valNode
+        .find('a')
+        .map((_j, a) => cleanText($(a).text()))
+        .get()
+        .filter(Boolean)
+      return links.length ? links.join(' / ') : cleanText(valNode.text()).replace(/^\/+|\/+$/g, '').trim()
+    }
+
+    if (label.includes('导演')) {
+      vod_director = joinLinks()
+    } else if (label.includes('主演') || label.includes('演员')) {
+      vod_actor = joinLinks()
+    } else if (label.includes('年代') || label.includes('年份') || label.includes('上映')) {
+      vod_year = joinLinks() || vod_year
+    } else if (label.includes('地区')) {
+      vod_area = joinLinks() || vod_area
+    } else if (label.includes('备注') || label.includes('更新') || label.includes('状态')) {
+      vod_remarks = cleanText(valNode.text()) || vod_remarks
+    } else if (label.includes('豆瓣') || label.includes('评分')) {
+      const m = /\d+(?:\.\d+)?/.exec(valNode.text())
+      if (m) vod_score = m[0]
+    } else if (label.includes('剧情') || label.includes('简介')) {
+      const fullNode = valNode.find('.sqjj_a').first()
+      const clone = (fullNode.length ? fullNode : valNode).clone()
+      clone.find('.zk_jj, .sq_jj, a, script, style').remove()
+      const txt = cleanText(clone.text()).replace(/\[(?:展开全部|收起部分)\]/g, '').trim()
+      if (txt) vod_content = txt
+    }
+  })
+
+  return {
+    vod_remarks,
+    vod_year,
+    vod_area,
+    vod_actor,
+    vod_director,
+    type_name,
+    vod_score,
+    vod_content
+  }
+}
+
 export const woggSpider: SpiderAdapter = {
   id: 'wogg',
 
@@ -190,9 +277,7 @@ export const woggSpider: SpiderAdapter = {
       ]),
       baseUrl
     )
-    const content = cleanText(
-      $('.module-info-introduction-content, .vod_content, .detail-content').first().text()
-    )
+    const meta = parseDetailMeta($)
 
     const shares = await pickShares($, html, baseUrl, vodId, site.timeout)
     const { lines, notices } = await resolveSharesToLines(shares)
@@ -201,17 +286,10 @@ export const woggSpider: SpiderAdapter = {
       vod_id: vodId,
       vod_name: name,
       vod_pic: pic,
-      vod_remarks: cleanText($('.module-info-tag-link').first().text()),
-      vod_year: '',
-      vod_area: '',
-      vod_actor: '',
-      vod_director: '',
-      type_name: '',
-      vod_score: '',
+      ...meta,
       siteKey: site.key,
       siteName: site.name,
       sourceId: site.sourceId,
-      vod_content: content,
       lines,
       netdiskNotices: notices.length ? notices : undefined
     }
