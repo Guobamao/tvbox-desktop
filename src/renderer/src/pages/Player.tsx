@@ -162,16 +162,25 @@ export function Player(): JSX.Element {
       })
     }
 
-    const mount = (url: string, subtitles?: SubtitleTrack[], canFallbackTranscode = false): void => {
+    const mount = (url: string, subtitles?: SubtitleTrack[], fallbackTranscodeUrl?: string): void => {
       el.innerHTML = ''
       art?.destroy(false)
+      const fallbackToTranscode = (reason: string): boolean => {
+        if (!fallbackTranscodeUrl || !alive) return false
+        setCodecWarn(false)
+        setError('')
+        setResolveNote(`${reason}，已自动回退至官方转码流`)
+        notify(`${reason}，已自动切换至官方转码流`, 'info')
+        mount(fallbackTranscodeUrl, subtitles, undefined)
+        return true
+      }
       art = createArt(el, {
         url,
         referer,
         accent: settings?.accent,
         subtitles,
         onVideoNoFrame: () => {
-          setCodecWarn(true)
+          if (!fallbackToTranscode('原画编码暂不支持内嵌解码')) setCodecWarn(true)
         }
       })
       artRef.current = art
@@ -206,10 +215,8 @@ export function Player(): JSX.Element {
         const code = art?.video?.error?.code
         // 忽略切集/切流中止或浏览器瞬态重试未写入 mediaError 的误报
         if (!code || code === 1) return
-        if (canFallbackTranscode) {
-          setCodecWarn(true)
-          setError('Chromium 无法解码该原画封装/编码（如 MKV/HEVC），请点击「外部播放器」4K 硬解。')
-        } else if (!tryAutoSwitchLine()) {
+        if (fallbackToTranscode('原画解码失败')) return
+        if (!tryAutoSwitchLine()) {
           setError('视频加载失败，可能是地址已失效、需要 Referer，或者需要重新登录网盘。')
         }
       })
@@ -230,22 +237,15 @@ export function Player(): JSX.Element {
         if (!alive) return
         setResolved(r)
         if (r.ok) {
-          const isMkvLike = /\b(mkv|ts|avi|rmvb|wmv|flv|iso)\b/i.test(r.format ?? '')
-          // 非会员原画限速明显（夸克 ~200KB/s、百度 ~60KB/s），只要存在官方转码流就默认优先用于内嵌播放
-          const preferTrans =
-            Boolean(r.transcodeUrl) && settings?.netdisk?.preferTranscodeEmbedded !== false
-          const mode: 'transcode' | 'original' = preferTrans ? 'transcode' : 'original'
-          const playUrl = mode === 'transcode' && r.transcodeUrl ? r.transcodeUrl : (r.proxyUrl || r.url)
+          // 默认优先播放原画直链；仅当原画内嵌解码失败或无画面时，由 mount 自动回退至官方转码流
+          const playUrl = r.proxyUrl || r.url
+          const fallbackTrans = r.transcodeUrl && r.transcodeUrl !== playUrl ? r.transcodeUrl : undefined
           setResolveNote(
             r.direct
               ? '这个地址本来就是直链'
-              : mode === 'transcode'
-                ? isMkvLike
-                  ? `「${r.parseName ?? '网盘'}」已优先加载官方转码流（原画为 ${(r.format ?? 'MKV').toUpperCase()}）· ${r.ms}ms`
-                  : `「${r.parseName ?? '网盘'}」已优先加载官方流畅转码流 · ${r.ms}ms`
-                : `「${r.parseName ?? '解析接口'}」已就绪 · ${r.ms}ms`
+              : `「${r.parseName ?? '解析接口'}」已就绪 · ${r.ms}ms`
           )
-          mount(playUrl, r.subtitles, mode === 'original' && Boolean(r.transcodeUrl))
+          mount(playUrl, r.subtitles, fallbackTrans)
         } else {
           const msg = r.error ?? '没能换出播放地址'
           const isAuth = /过期|未登录|扫码/.test(msg)
@@ -393,7 +393,8 @@ export function Player(): JSX.Element {
   const next = epIndex < episodes.length - 1 ? epIndex + 1 : -1
   const goTo = (index: number): void => {
     navigate(
-      `/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/${index}`
+      `/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${lineIndex}/${index}`,
+      { replace: true }
     )
   }
 
@@ -569,7 +570,10 @@ export function Player(): JSX.Element {
                       }
                       navigate(
                         `/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${i}/${matched.index}`,
-                        { state: matched.matched && curSec > 1 ? { resumeAt: curSec } : undefined }
+                        {
+                          replace: true,
+                          state: matched.matched && curSec > 1 ? { resumeAt: curSec } : undefined
+                        }
                       )
                     }}
                   >
