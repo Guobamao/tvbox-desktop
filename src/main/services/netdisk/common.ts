@@ -31,7 +31,15 @@ const EXCLUDED_EXTS = new Set([
   '.bat',
   '.cmd',
   '.dll',
-  '.sys'
+  '.sys',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.tar',
+  '.gz',
+  '.bz2',
+  '.xz',
+  '.z01'
 ])
 
 const AD_NAME_RE =
@@ -49,7 +57,7 @@ export function isSubtitleFileName(name: string): boolean {
   return SUBTITLE_EXTS.has(fileExt(name))
 }
 
-/** 网盘分享常把视频改名为 .mp3 等防和谐，体积 >= 50MB 且非字幕/可执行文件视为视频 */
+/** 网盘分享常把视频改名为 .mp3 等防和谐，体积 >= 50MB 且非字幕/可执行/压缩包文件视为视频 */
 export function isDisguisedVideoFile(name: string, size: number): boolean {
   const ext = fileExt(name)
   if (!ext || VIDEO_EXTS.has(ext) || SUBTITLE_EXTS.has(ext) || EXCLUDED_EXTS.has(ext)) return false
