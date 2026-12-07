@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { NavLink } from 'react-router-dom'
 import type { AppSettings, ConfigSource, PlayerInfo } from '@shared/types'
 import { useApp } from '@/store/useApp'
 import { Switch } from '@/components/Switch'
@@ -645,9 +644,6 @@ export function Settings(): JSX.Element {
             <section className="setting-group">
               <div className="section-head">
                 <div className="section-title">关于 TVBox Desktop</div>
-                <div className="section-more">
-                  <NavLink to="/sites">查看影视源 →</NavLink>
-                </div>
               </div>
               <div className="panel">
                 <div className="kv">
@@ -672,7 +668,7 @@ export function Settings(): JSX.Element {
                 </div>
               </div>
               <div className="banner banner-info" style={{ marginTop: 12 }}>
-                本软件是纯粹的空壳播放器，不内置、不提供、不分发任何影视内容。请自行添加合法的配置源。
+                本软件仅作本地播放与配置解析，不存储、不提供、不分发任何音视频内容；请自行添加合法的配置源。
               </div>
             </section>
           </div>
