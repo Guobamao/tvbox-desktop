@@ -253,9 +253,9 @@ function buildHeaderLines(headers: Record<string, string>): string[] {
 }
 
 /**
- * 针对 mpv / PotPlayer 拼装网盘直链的请求头参数。
- * 若目标播放器不支持头部参数，或 Cookie 过长/含高危字符导致命令行存在截断风险，
- * 自动降级为传入 localProxy 回环地址，既不暴露凭证又确保 100% 可播放。
+ * 组装外部播放器启动参数：
+ * 若已注册 localProxy 回环地址（网盘原画/带鉴权流），优先直接传入 proxyUrl，
+ * 由本地代理统一注入请求头、并发分片加速并剥离伪装前缀，避免命令行透传 Cookie 截断或 PotPlayer 换行参数失效。
  */
 export function buildExternalPlayerArgs(
   command: string,
@@ -266,49 +266,46 @@ export function buildExternalPlayerArgs(
   proxyUrl?: string,
   forceProxy = false
 ): string[] {
+  if (proxyUrl) {
+    return template.map((arg) =>
+      arg.replace(/\{url\}/gi, proxyUrl).replace(/\{title\}/gi, title || '')
+    )
+  }
+
   const exe = basename(command).toLowerCase()
   const isDefaultTpl = template.length === 1 && template[0] === '{url}'
   const lines = headers ? buildHeaderLines(headers) : []
 
-  if (!forceProxy && lines.length && isDefaultTpl) {
-    if (exe.includes('mpv')) {
-      const ua = headers?.['User-Agent'] ?? headers?.['user-agent']
-      const ref = headers?.Referer ?? headers?.referer
-      const extraHeaders = Object.entries(headers ?? {}).filter(
-        ([k, v]) =>
-          v &&
-          k.toLowerCase() !== 'user-agent' &&
-          k.toLowerCase() !== 'referer'
-      )
-      const extraFields = extraHeaders.map(
-        ([k, v]) => `${k.trim()}: ${String(v).replace(/[\r\n]+/g, ' ').trim()}`
-      )
-      const joined = extraFields.join(',')
-      // mpv 的 --http-header-fields 以逗号分隔；若 Cookie 本身含逗号/引号或过长则安全退回本地代理
-      const canPassDirect =
-        (!joined || (joined.length < 2200 && !extraFields.some((f) => f.includes(',') || f.includes('"')))) &&
-        !ua?.includes('"') &&
-        !ref?.includes('"')
-      if (canPassDirect) {
-        const args: string[] = []
-        if (ua) args.push(`--user-agent=${ua.replace(/[\r\n]+/g, ' ').trim()}`)
-        if (ref) args.push(`--referrer=${ref.replace(/[\r\n]+/g, ' ').trim()}`)
-        if (joined) args.push(`--http-header-fields=${joined}`)
-        if (title) args.push(`--force-media-title=${title}`)
-        args.push(targetUrl)
-        return args
-      }
-    } else if (exe.includes('potplayer')) {
-      const joined = lines.join('\r\n')
-      if (joined.length < 1800 && !joined.includes('"')) {
-        return [targetUrl, `/headers=${joined}`]
-      }
+  if (!forceProxy && lines.length && isDefaultTpl && exe.includes('mpv')) {
+    const ua = headers?.['User-Agent'] ?? headers?.['user-agent']
+    const ref = headers?.Referer ?? headers?.referer
+    const extraHeaders = Object.entries(headers ?? {}).filter(
+      ([k, v]) =>
+        v &&
+        k.toLowerCase() !== 'user-agent' &&
+        k.toLowerCase() !== 'referer'
+    )
+    const extraFields = extraHeaders.map(
+      ([k, v]) => `${k.trim()}: ${String(v).replace(/[\r\n]+/g, ' ').trim()}`
+    )
+    const joined = extraFields.join(',')
+    const canPassDirect =
+      (!joined || (joined.length < 2200 && !extraFields.some((f) => f.includes(',') || f.includes('"')))) &&
+      !ua?.includes('"') &&
+      !ref?.includes('"')
+    if (canPassDirect) {
+      const args: string[] = []
+      if (ua) args.push(`--user-agent=${ua.replace(/[\r\n]+/g, ' ').trim()}`)
+      if (ref) args.push(`--referrer=${ref.replace(/[\r\n]+/g, ' ').trim()}`)
+      if (joined) args.push(`--http-header-fields=${joined}`)
+      if (title) args.push(`--force-media-title=${title}`)
+      args.push(targetUrl)
+      return args
     }
   }
 
-  const finalUrl = proxyUrl || targetUrl
   return template.map((arg) =>
-    arg.replace(/\{url\}/gi, finalUrl).replace(/\{title\}/gi, title || '')
+    arg.replace(/\{url\}/gi, targetUrl).replace(/\{title\}/gi, title || '')
   )
 }
 

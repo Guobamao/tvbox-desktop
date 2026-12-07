@@ -56,7 +56,7 @@ export function TopBar(): JSX.Element {
       </button>
 
       <span className="tag tag-outline mono" title={`用户数据目录：${info?.userData ?? ''}`}>
-        v{info?.version ?? '1.0.0'}
+        v{info?.version ?? '1.0.1'}
       </span>
     </header>
   )

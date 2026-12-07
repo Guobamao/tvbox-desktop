@@ -354,6 +354,13 @@ export async function resolveSharesToLines(shares: ShareRef[]): Promise<{
 
 const playInflight = new Map<string, Promise<NetdiskPlayResolved>>()
 
+function isCapacityError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return /capacity\s*limit|quota\s*exhausted|exceed\s*capacity|insufficient\s*storage|space\s*not\s*enough|空间不足|容量不足|超出容量|存储已满/i.test(
+    msg
+  )
+}
+
 export async function resolveNetdiskPlay(uri: string): Promise<NetdiskPlayResolved> {
   const parsed = decodeNetdiskUri(uri)
   if (!parsed) throw new Error('无效的网盘播放地址')
@@ -377,7 +384,7 @@ export async function resolveNetdiskPlay(uri: string): Promise<NetdiskPlayResolv
     const settings = await getSettings()
     const cacheDirName = settings.netdisk.cacheDirName || 'TVBoxDesktop_Cache'
 
-    try {
+    const runResolve = async (): Promise<NetdiskPlayResolved> => {
       const { resolved, updatedAccount } = await provider.resolvePlay(account, {
         ...parsed,
         cacheDirName
@@ -397,10 +404,33 @@ export async function resolveNetdiskPlay(uri: string): Promise<NetdiskPlayResolv
         void enforceCacheLimit(parsed.provider, settings.netdisk.maxCacheFiles ?? 10, cacheDirName)
       }
       return resolved
+    }
+
+    try {
+      return await runResolve()
     } catch (err) {
       const e = err as NetdiskAuthError
       if (e.code === 'AUTH_EXPIRED' || e.code === 'UNAUTHENTICATED') {
         await updateAccount(parsed.provider, { expired: true, checkedAt: Date.now() })
+        throw err
+      }
+      if (isCapacityError(err)) {
+        // 网盘空间不足时先清空当前网盘的临时缓存目录并重试一次，避免被历史缓存占满空间
+        const cleaned = await cleanNetdiskCache(parsed.provider)
+        if (cleaned.removed > 0) {
+          try {
+            return await runResolve()
+          } catch (retryErr) {
+            if (!isCapacityError(retryErr)) throw retryErr
+          }
+        }
+        throw new Error(
+          `${provider.name}可用空间不足${
+            cleaned.removed > 0
+              ? '（已自动清空临时缓存仍无法转存，当前单集可能超过剩余容量）'
+              : '（临时缓存为空，请先释放网盘空间）'
+          }，请清理网盘或切换其它线路`
+        )
       }
       throw err
     }

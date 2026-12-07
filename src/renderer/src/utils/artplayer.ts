@@ -158,6 +158,20 @@ export function loadArtDanmaku(art: Artplayer | null, items: DanmakuItem[]): voi
 
 export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   const hls = isHls(opts.url)
+  const proxyMatch = /^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(opts.url)
+  const canBoostAudio = Boolean(proxyMatch || hls)
+  const BOOST_STORAGE_KEY = 'tvbox_audio_boost'
+  const readSavedBoost = (): number => {
+    try {
+      const n = Number(localStorage.getItem(BOOST_STORAGE_KEY) ?? '4')
+      return [1, 2, 4, 6, 8].includes(n) ? n : 4
+    } catch {
+      return 4
+    }
+  }
+  const initialBoost = readSavedBoost()
+  const boostLabel = (v: number): string =>
+    v === 1 ? '关闭' : v === 4 ? '电影 (4×)' : `${v}×`
   const firstSub = opts.subtitles?.[0]
   let lastHlsSpeedAt = 0
   let setSpeedText: ((bps: number) => void) | null = null
@@ -235,7 +249,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       }
     ],
     autoplay: true,
-    volume: 0.8,
+    volume: 1,
     pip: true,
     fullscreen: true,
     fullscreenWeb: true,
@@ -247,7 +261,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     airplay: true,
     theme: opts.accent ?? '#2563EB',
     lang: 'zh-CN',
-    moreVideoAttr: opts.referer ? { crossOrigin: 'anonymous' } : {}
+    moreVideoAttr: opts.referer || proxyMatch ? { crossOrigin: 'anonymous' } : {}
   })
 
   const resEl = art.layers['hud-resolution'] as HTMLElement | undefined
@@ -279,7 +293,6 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   art.on('video:canplay', updateResolution)
 
   // 下载速率采样：本地代理走 /stats/<token> 实时字节差；HLS 由 FRAG_LOADED 推送并在空闲后归零
-  const proxyMatch = /^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(opts.url)
   let speedTimer: ReturnType<typeof setInterval> | null = null
   if (proxyMatch) {
     const statsUrl = `${proxyMatch[1]}/stats/${proxyMatch[2]}`
@@ -313,6 +326,80 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       speedTimer = null
     }
   })
+
+  // 针对 5.1/7.1 电影在 Chromium 下混音偏小声的问题：在 CORS 安全流（本地代理 / MSE HLS）上
+  // 采用「前置高倍增益 + 后置防爆音限幅器」链路，确保小声对白不被提前压缩、大场面不破音。
+  if (canBoostAudio && typeof AudioContext !== 'undefined' && art.video) {
+    let audioCtx: AudioContext | null = null
+    let gainNode: GainNode | null = null
+    let limiterNode: DynamicsCompressorNode | null = null
+    let currentBoost = initialBoost
+
+    const applyBoost = (val: number): void => {
+      currentBoost = val
+      try {
+        localStorage.setItem(BOOST_STORAGE_KEY, String(val))
+      } catch {
+        /* 忽略存储受限 */
+      }
+      if (!audioCtx || !gainNode || !limiterNode) return
+      const t = audioCtx.currentTime
+      gainNode.gain.setValueAtTime(val, t)
+      limiterNode.ratio.setValueAtTime(val > 1 ? 20 : 1, t)
+    }
+
+    const ensureAudioGraph = (): void => {
+      if (!audioCtx && art.video) {
+        try {
+          audioCtx = new AudioContext()
+          const src = audioCtx.createMediaElementSource(art.video)
+          gainNode = audioCtx.createGain()
+          limiterNode = audioCtx.createDynamicsCompressor()
+          limiterNode.threshold.setValueAtTime(-1.5, audioCtx.currentTime)
+          limiterNode.knee.setValueAtTime(2, audioCtx.currentTime)
+          limiterNode.attack.setValueAtTime(0.002, audioCtx.currentTime)
+          limiterNode.release.setValueAtTime(0.15, audioCtx.currentTime)
+          src.connect(gainNode)
+          gainNode.connect(limiterNode)
+          limiterNode.connect(audioCtx.destination)
+          applyBoost(currentBoost)
+        } catch {
+          audioCtx = null
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => undefined)
+      }
+    }
+
+    art.on('play', ensureAudioGraph)
+    art.on('video:play', ensureAudioGraph)
+    art.on('destroy', () => {
+      if (audioCtx) {
+        void audioCtx.close().catch(() => undefined)
+        audioCtx = null
+      }
+    })
+
+    art.setting.add({
+      name: 'audio-boost',
+      html: '音量增强',
+      tooltip: boostLabel(initialBoost),
+      selector: [
+        { html: '关闭', value: 1, default: initialBoost === 1 },
+        { html: '标准 (2×)', value: 2, default: initialBoost === 2 },
+        { html: '电影增强 (4×)', value: 4, default: initialBoost === 4 },
+        { html: '强力 (6×)', value: 6, default: initialBoost === 6 },
+        { html: '极限 (8×)', value: 8, default: initialBoost === 8 }
+      ],
+      onSelect(item) {
+        const val = Number((item as { value?: number }).value ?? 4)
+        ensureAudioGraph()
+        applyBoost(val)
+        return boostLabel(val)
+      }
+    })
+  }
 
   if (opts.onVideoNoFrame) {
     art.on('video:loadedmetadata', () => {

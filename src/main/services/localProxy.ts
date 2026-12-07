@@ -841,6 +841,9 @@ function pipeUpstream(
         }
       }
 
+      outHeaders['access-control-allow-origin'] = '*'
+      outHeaders['access-control-expose-headers'] = 'Content-Range, Content-Length, Accept-Ranges'
+      outHeaders['timing-allow-origin'] = '*'
       clientRes.socket?.setNoDelay(true)
       clientRes.writeHead(outStatus, outHeaders)
       clientRes.flushHeaders()

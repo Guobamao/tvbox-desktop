@@ -67,6 +67,7 @@ export function Player(): JSX.Element {
   const [resolved, setResolved] = useState<ParseResult | null>(null)
   const [codecWarn, setCodecWarn] = useState(false)
   const [authError, setAuthError] = useState(false)
+  const [capacityError, setCapacityError] = useState(false)
 
   // 弹幕状态与手动匹配弹窗
   const [dmLoading, setDmLoading] = useState(false)
@@ -134,6 +135,7 @@ export function Player(): JSX.Element {
     setResolved(null)
     setCodecWarn(false)
     setAuthError(false)
+    setCapacityError(false)
 
     let alive = true
     let art: Artplayer | null = null
@@ -298,18 +300,22 @@ export function Player(): JSX.Element {
           )
           mount(playUrl, r.subtitles, fallbackTrans)
         } else {
-          const msg = r.error ?? '没能换出播放地址'
+          const msg = (r.error ?? '没能换出播放地址').replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
           const isAuth = /过期|未登录|扫码/.test(msg)
+          const isCap = /空间不足|容量不足|capacity\s*limit/i.test(msg)
           if (isAuth) setAuthError(true)
+          if (isCap) setCapacityError(true)
           if (!isAuth && tryAutoSwitchLine()) return
           setResolveNote(msg)
           setError(`未能获取播放地址：${msg}`)
         }
       } catch (err) {
         if (alive) {
-          const msg = (err as Error).message
+          const msg = (err as Error).message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
           const isAuth = /过期|未登录|扫码/.test(msg)
+          const isCap = /空间不足|容量不足|capacity\s*limit/i.test(msg)
           if (isAuth) setAuthError(true)
+          if (isCap) setCapacityError(true)
           if (!isAuth && tryAutoSwitchLine()) return
           setError(msg)
         }
@@ -468,7 +474,7 @@ export function Player(): JSX.Element {
     if (!episode) return
     try {
       let token = resolved?.streamToken
-      let targetUrl = episode.url
+      let targetUrl = (resolved?.ok ? resolved.proxyUrl || resolved.url : '') || episode.url
       if (isNetdiskUri(targetUrl) && !token) {
         setResolving(true)
         const r = await window.api.parse.resolve(targetUrl, { siteKey, flag: line?.name })
@@ -646,7 +652,7 @@ export function Player(): JSX.Element {
               弹幕{dmLoading ? '匹配中…' : dmInfo.count > 0 ? ` (${dmInfo.count})` : ''}
             </button>
             <button type="button" className="btn btn-sm" onClick={() => void openExternal()}>
-              <Icon name="external" size={13} /> 外部播放器{resolved?.streamToken ? ' (4K原画)' : ''}
+              <Icon name="external" size={13} /> 外部播放器
             </button>
             <button
               type="button"
@@ -686,7 +692,18 @@ export function Player(): JSX.Element {
             </div>
           ) : null}
 
-          {error ? <div className="banner banner-danger">{error}</div> : null}
+          {error ? (
+            <div className="banner banner-danger">
+              {/capacity\s*limit/i.test(error)
+                ? '当前网盘可用空间不足，请前往网盘账号清理空间或切换其它线路'
+                : error}
+              {capacityError ? (
+                <Link to="/netdisk" style={{ marginLeft: 8, fontWeight: 600 }}>
+                  前往网盘账号 →
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
 
           {!direct && betterLine >= 0 ? (
             <div className="banner banner-info">
