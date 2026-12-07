@@ -33,7 +33,7 @@ import {
   removeHistoryGroup,
   toggleFavorite
 } from './services/library'
-import { startLocalProxy, stopLocalProxy } from './services/localProxy'
+import { registerHlsProxy, startLocalProxy, stopLocalProxy } from './services/localProxy'
 import {
   buildNetdiskExportData,
   cancelQrLogin,
@@ -53,14 +53,7 @@ import { reloadJsSpiders } from './services/spiders/jsRunner'
 import { ensureReachableProxy } from './services/proxy'
 import { detectPlayers, openInPlayer } from './services/player'
 import type { OpenPlayerOptions } from './services/player'
-import {
-  addParse,
-  listParses,
-  removeParse,
-  resetParseStats,
-  resolvePlayUrl,
-  testParse
-} from './services/parse'
+import { resolvePlayUrl } from './services/parse'
 import type { ResolveOptions } from './services/parse'
 import { cancelSearch, searchAll } from './services/search'
 import { DEFAULT_SETTINGS, getSettings, saveSettings } from './services/settings'
@@ -301,18 +294,13 @@ function registerIpc(): void {
     (_e, url: string, title: string, options?: OpenPlayerOptions) => openInPlayer(url, title, options)
   )
 
-  ipcMain.handle(IPC.parseList, () => listParses())
   ipcMain.handle(
     IPC.parseResolve,
     (_e, url: string, options: ResolveOptions) => resolvePlayUrl(url, options)
   )
-  ipcMain.handle(IPC.parseTest, (_e, url: string, target?: string) => testParse(url, target))
-  ipcMain.handle(
-    IPC.parseAdd,
-    (_e, input: { name?: string; type?: number; url: string; flags?: string[] }) => addParse(input)
+  ipcMain.handle(IPC.parseProxyHls, (_e, url: string, referer?: string) =>
+    registerHlsProxy(url, referer ? { Referer: referer } : undefined)
   )
-  ipcMain.handle(IPC.parseRemove, (_e, url: string) => removeParse(url))
-  ipcMain.handle(IPC.parseResetStats, () => resetParseStats())
 
   ipcMain.handle(IPC.homeSections, (_e, force?: boolean) => listHomeSections(force === true))
 

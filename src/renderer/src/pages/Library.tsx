@@ -47,7 +47,7 @@ export function Library(): JSX.Element {
           <EmptyState
             icon={<Icon name="star" size={26} />}
             title="还没有收藏"
-            desc="在详情页点「收藏」，影片就会出现在这里，方便下次直接找到。"
+            desc="在影片详情页点击「收藏」，即可在此快速查看。"
           />
         )
       }
@@ -93,7 +93,7 @@ export function Library(): JSX.Element {
         <EmptyState
           icon={<Icon name="clock" size={26} />}
           title="还没有观看记录"
-          desc="开始播放之后，这里会记下看到第几集、看到哪儿了，方便接着看。"
+          desc="播放影片后会自动记录集数与进度，方便下次继续观看。"
         />
       )
     }

@@ -137,7 +137,7 @@ export function Netdisk(): JSX.Element {
         <div>
           <div className="page-title">网盘账号</div>
           <div className="page-sub">
-            扫码或粘贴凭证登录主流 4K 网盘；浏览详情不转存，播放单集按需缓存并自动防爆盘清理
+            扫码登录网盘即可播 4K 原画；看详情不占空间，播放单集时按需临时缓存并自动清理
           </div>
         </div>
         <div className="page-actions">
@@ -335,8 +335,8 @@ export function Netdisk(): JSX.Element {
 
           <div className="setting-row">
             <div className="setting-row-info">
-              <div className="setting-row-title">最大缓存文件数（FIFO 淘汰）</div>
-              <div className="setting-row-desc">超出数量自动删除最早转存的文件，防止撑爆网盘（1–100）</div>
+              <div className="setting-row-title">临时缓存上限（个）</div>
+              <div className="setting-row-desc">超出数量会自动删除最早转存的文件，防止撑爆网盘（1–100）</div>
             </div>
             <div className="setting-row-ctrl" style={{ width: 110 }}>
               <input
@@ -371,11 +371,11 @@ export function Netdisk(): JSX.Element {
 
           <div className="setting-row">
             <div className="setting-row-info">
-              <div className="setting-row-title">内嵌播放 MKV/HEVC 策略</div>
+              <div className="setting-row-title">原画解码兼容策略</div>
               <div className="setting-row-desc">
                 {currentNetdisk.preferTranscodeEmbedded
-                  ? '内嵌解码失败时允许自动回退官方转码流（外部播放器始终使用 4K 原画）'
-                  : '始终默认原画'}
+                  ? '内置播放器画面异常时自动切至流畅转码流；外部播放器始终直连 4K 原画'
+                  : '始终默认播放原画'}
               </div>
             </div>
             <div className="setting-row-ctrl">

@@ -419,7 +419,7 @@ export function Settings(): JSX.Element {
                   <div className="setting-row-info">
                     <div className="setting-row-title">自定义弹幕接口地址（可选）</div>
                     <div className="setting-row-desc">
-                      留空默认并行检索内置腾讯、B站、爱奇艺、优酷弹幕；如需补充海外未引进剧集弹幕，可填入兼容弹弹play v2 协议的 danmu_api 根地址
+                      留空则自动匹配内置多平台弹幕；如需补充海外或冷门剧集，可填入兼容弹弹play v2 的接口地址
                     </div>
                   </div>
                   <div className="hstack" style={{ gap: 8, width: '100%' }}>
@@ -446,7 +446,7 @@ export function Settings(): JSX.Element {
             <section className="setting-group">
               <div className="section-head">
                 <div className="section-title">外部播放器</div>
-                <div className="section-more">遇到 Chromium 不支持的编码（如 AC3/DTS）时一键唤起</div>
+                <div className="section-more">遇到内置播放器不支持的格式时一键唤起</div>
               </div>
               <div className="panel">
                 <div className="setting-row setting-row-block">
@@ -582,28 +582,13 @@ export function Settings(): JSX.Element {
             <section className="setting-group">
               <div className="section-head">
                 <div className="section-title">搜索与网络</div>
-                <div className="section-more">站点抓取并发与过滤偏好</div>
+                <div className="section-more">站点抓取并发与请求超时</div>
               </div>
               <div className="panel">
                 <div className="setting-row">
                   <div className="setting-row-info">
-                    <div className="setting-row-title">搜索结果过滤解说</div>
-                    <div className="setting-row-desc">
-                      默认隐藏采集站中与正片同名同封面的「XX解说 / 速看 / 混剪」条目
-                    </div>
-                  </div>
-                  <div className="setting-row-ctrl">
-                    <Switch
-                      checked={settings.filterCommentary}
-                      onChange={(next) => void updateSettings({ filterCommentary: next })}
-                    />
-                  </div>
-                </div>
-
-                <div className="setting-row">
-                  <div className="setting-row-info">
                     <div className="setting-row-title">聚合搜索并发数</div>
-                    <div className="setting-row-desc">同时请求的站点数量，过大可能触发限流（1–32）</div>
+                    <div className="setting-row-desc">同时搜索的站点数，设太高容易被站点限流（1–32）</div>
                   </div>
                   <div className="setting-row-ctrl" style={{ width: 110 }}>
                     <input
@@ -622,7 +607,7 @@ export function Settings(): JSX.Element {
                 <div className="setting-row">
                   <div className="setting-row-info">
                     <div className="setting-row-title">请求超时（秒）</div>
-                    <div className="setting-row-desc">单站点搜索与详情接口的最长等待时间（3–120）</div>
+                    <div className="setting-row-desc">单个站点最长等待时间，单位秒（3–120）</div>
                   </div>
                   <div className="setting-row-ctrl" style={{ width: 110 }}>
                     <input

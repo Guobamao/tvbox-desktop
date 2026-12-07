@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
+import { Readable } from 'node:stream'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 /**
  * 轻量本地流代理（仅绑定 127.0.0.1 随机端口）。
@@ -51,6 +53,7 @@ const MAX_REDIRECTS = 5
 const PROBE_BYTES = 512
 const MAX_RETRIES = 2
 const entries = new Map<string, StreamEntry>()
+const hlsEntries = new Map<string, { url: string; headers: Record<string, string>; expiresAt: number }>()
 const probeCache = new Map<
   string,
   {
@@ -506,6 +509,104 @@ export async function registerStream(input: {
   return entry
 }
 
+export async function registerHlsProxy(
+  url: string,
+  headers?: Record<string, string>,
+  ttlMs = DEFAULT_TTL_MS
+): Promise<string> {
+  const port = await startLocalProxy()
+  const token = randomBytes(20).toString('hex')
+  hlsEntries.set(token, {
+    url,
+    headers: { ...(headers ?? {}) },
+    expiresAt: Date.now() + ttlMs
+  })
+  return `http://127.0.0.1:${port}/hls/${token}/index.m3u8`
+}
+
+function rewriteM3u8(body: string, baseUrl: string, proxyEndpoint: string): string {
+  const toProxy = (raw: string): string => {
+    try {
+      const abs = new URL(raw.trim(), baseUrl).href
+      return `${proxyEndpoint}?u=${encodeURIComponent(abs)}`
+    } catch {
+      return raw
+    }
+  }
+  return body
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim()
+      if (!trimmed) return line
+      if (trimmed.startsWith('#')) {
+        return line.replace(/URI="([^"]+)"/gi, (_m, uri: string) => `URI="${toProxy(uri)}"`)
+      }
+      return toProxy(trimmed)
+    })
+    .join('\n')
+}
+
+async function handleHlsProxy(
+  token: string,
+  clientReq: IncomingMessage,
+  clientRes: ServerResponse
+): Promise<void> {
+  const entry = hlsEntries.get(token)
+  if (!entry || entry.expiresAt <= Date.now()) {
+    if (entry) hlsEntries.delete(token)
+    clientRes.writeHead(410, { 'access-control-allow-origin': '*', 'content-type': 'text/plain; charset=utf-8' })
+    clientRes.end('HLS proxy token expired')
+    return
+  }
+  const reqUrl = new URL(clientReq.url ?? '/', `http://${clientReq.headers.host || '127.0.0.1'}`)
+  const targetUrl = reqUrl.searchParams.get('u') || entry.url
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    clientRes.writeHead(400, { 'access-control-allow-origin': '*' })
+    clientRes.end('Invalid URL')
+    return
+  }
+
+  const upstream = await fetch(targetUrl, {
+    redirect: 'follow',
+    headers: {
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      ...entry.headers
+    },
+    signal: AbortSignal.timeout(20_000)
+  })
+  const ct = upstream.headers.get('content-type') ?? ''
+  const isPlaylist = /\.m3u8(\?|$)/i.test(upstream.url) || /mpegurl/i.test(ct)
+  if (isPlaylist && upstream.ok) {
+    const text = await upstream.text()
+    const proxyEndpoint = `${reqUrl.origin}/hls/${token}/item`
+    const rewritten = rewriteM3u8(text, upstream.url || targetUrl, proxyEndpoint)
+    clientRes.writeHead(200, {
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-cache',
+      'content-type': 'application/vnd.apple.mpegurl; charset=utf-8'
+    })
+    clientRes.end(rewritten)
+    return
+  }
+
+  const outHeaders: Record<string, string> = {
+    'access-control-allow-origin': '*',
+    'content-type': ct || 'application/octet-stream'
+  }
+  const cl = upstream.headers.get('content-length')
+  if (cl) outHeaders['content-length'] = cl
+  clientRes.writeHead(upstream.status, outHeaders)
+  if (!upstream.body) {
+    clientRes.end()
+    return
+  }
+  const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream)
+  nodeStream.on('error', () => {
+    if (!clientRes.destroyed) clientRes.destroy()
+  })
+  nodeStream.pipe(clientRes)
+}
+
 export function getStreamEntry(token: string): StreamEntry | undefined {
   const entry = entries.get(token)
   if (!entry) return undefined
@@ -642,6 +743,11 @@ async function handleProxyRequestAsync(
       'content-type': 'application/json; charset=utf-8'
     })
     clientRes.end(JSON.stringify({ bytes: statEntry.bytesDownloaded ?? 0 }))
+    return
+  }
+  const hlsMatch = /^\/hls\/([a-f0-9]{16,64})(?:\/|$)/i.exec(rawPath)
+  if (hlsMatch) {
+    await handleHlsProxy(hlsMatch[1], clientReq, clientRes)
     return
   }
   const m = /^\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(rawPath)

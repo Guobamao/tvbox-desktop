@@ -50,12 +50,8 @@ export const IPC = {
   playerDetect: 'player:detect',
   playerOpen: 'player:open',
 
-  parseList: 'parse:list',
   parseResolve: 'parse:resolve',
-  parseTest: 'parse:test',
-  parseAdd: 'parse:add',
-  parseRemove: 'parse:remove',
-  parseResetStats: 'parse:reset-stats',
+  parseProxyHls: 'parse:proxy-hls',
 
   /** 首页内容位。force=true 时忽略缓存重新拉一遍 */
   homeSections: 'home:sections',

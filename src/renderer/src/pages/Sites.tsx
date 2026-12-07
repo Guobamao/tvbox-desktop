@@ -86,7 +86,7 @@ export function Sites(): JSX.Element {
         <EmptyState
           icon={<Icon name="layers" size={26} />}
           title="还没有任何影视源"
-          desc="影视源来自你添加的 JSON 配置。到「设置」里添加一个订阅地址或本地配置文件，这里就会列出全部站点。"
+          desc="影视源来自你导入的配置。请先到「设置」中添加订阅地址或本地配置文件。"
         />
       </div>
     )
@@ -98,8 +98,8 @@ export function Sites(): JSX.Element {
         <div>
           <div className="page-title">影视源</div>
           <div className="page-sub">
-            共 {sites.length} 个站点 · 启用 {sites.filter((s) => s.enabled).length} 个 ·
-            当前列表 {filtered.length} 个
+            共 {sites.length} 个站点 · 已启用 {sites.filter((s) => s.enabled).length} 个 ·
+            当前显示 {filtered.length} 个
           </div>
         </div>
         <div className="page-actions">

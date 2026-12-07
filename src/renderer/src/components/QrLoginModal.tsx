@@ -155,7 +155,7 @@ export function QrLoginModal({
               {message}
             </div>
             <div className="fs-12 text-3">
-              二维码在本地离线生成，凭证仅保存在本机 data/netdisk.json，绝不上传第三方。
+              二维码在本地生成，登录凭证仅保存在本机，不会上传至第三方。
             </div>
           </div>
         ) : (

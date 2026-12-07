@@ -440,8 +440,6 @@ export interface AppSettings {
   accent: string
   density: 'comfortable' | 'compact'
   sidebarCollapsed: boolean
-  /** 搜索结果里隐藏「解说 / 速看 / 混剪」这类二创内容 */
-  filterCommentary: boolean
   /** 首页内容位自定义站点 key 列表，空数组表示跟随配置默认 */
   homeSites: string[]
   externalPlayer: ExternalPlayerConfig

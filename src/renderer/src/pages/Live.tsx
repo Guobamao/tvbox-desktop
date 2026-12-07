@@ -199,6 +199,7 @@ export function Live(): JSX.Element {
 
   // 换频道/换线路时重建播放器实例 —— Artplayer 的 url 不支持热切换 hls 流
   useEffect(() => {
+    if (picking || resolving || resolveError) return
     const el = stageRef.current
     if (!el || !url) return
     el.innerHTML = ''
@@ -225,7 +226,7 @@ export function Live(): JSX.Element {
       artRef.current = null
       art.destroy(false)
     }
-  }, [url, resolved?.referer, settings?.accent, notify])
+  }, [url, resolved?.referer, settings?.accent, notify, picking, resolving, resolveError])
 
   /** 点频道：先挑一条体检通过的线路，没有就当场探一遍 */
   const play = useCallback(
@@ -316,13 +317,13 @@ export function Live(): JSX.Element {
         <div className="page-head">
           <div>
             <div className="page-title">电视直播</div>
-            <div className="page-sub">来自配置源 lives 字段的直播频道</div>
+            <div className="page-sub">来自已启用订阅中的电视直播频道</div>
           </div>
         </div>
         <EmptyState
           icon={<Icon name="live" size={26} />}
           title="当前配置里没有直播源"
-          desc="你添加的配置文件中 lives 字段为空。换一个包含直播的配置源，或在配置文件里补上 lives 后再同步。"
+          desc="当前已启用的订阅源暂未包含电视直播频道，可添加带直播列表的配置源后重试。"
           actions={
             <NavLink to="/settings" className="btn btn-primary">
               管理配置源

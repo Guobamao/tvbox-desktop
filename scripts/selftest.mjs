@@ -159,7 +159,7 @@ const libraryBackup = JSON.parse(await evalJs('window.api.library.get().then(l =
 
 console.log('\n[1/14] 六个核心路由都能渲染出标题')
 for (const [hash, title] of [
-  ['#/search', '分类浏览'],
+  ['#/search', '聚合搜索'],
   ['#/live', '电视直播'],
   ['#/library', '收藏与历史'],
   ['#/sites', '影视源'],
@@ -230,28 +230,15 @@ await evalJs('location.reload()')
 await sleep(2500)
 check('影视源页渲染 8 行', (await goto('#/sites')).rows, 8)
 await goto('#/')
-check('首页标题', await evalJs("document.querySelector('h1')?.textContent ?? ''"), 'TVBox Desktop')
 check(
-  '首页统计卡有 8 张',
-  await evalJs("document.querySelectorAll('.stat').length"),
-  8
+  '首页顶部栏与来源切换按钮就绪',
+  await evalJs("document.querySelectorAll('.home-top-bar').length >= 1 && document.querySelectorAll('.home-top-actions button').length >= 1"),
+  true
 )
-check('里程碑 5 个', await evalJs("document.querySelectorAll('.milestone').length"), 5)
 const errorsBeforeUi = pageErrors.length
 check('M1 阶段没有 JS 异常 / console.error', pageErrors, [])
 
 console.log('\n[6/13] M2：聚合搜索 → 详情 → 选集 → 播放器')
-
-// 解说过滤的开关是持久化的，上一次跑或用户手动关过都会影响断言。
-// 先显式打开再刷新：刷新是为了让渲染进程的 store 重新从主进程读一遍设置。
-await evalJs("window.api.settings.set({ filterCommentary: true })")
-await evalJs('location.reload()')
-await sleep(2500)
-check(
-  '解说过滤开关处于打开状态',
-  await evalJs("window.api.settings.get().then(s => s.filterCommentary)"),
-  true
-)
 
 check(
   '能订阅搜索进度事件',
@@ -346,31 +333,15 @@ console.log(
 )
 
 await evalJs("location.hash = '#/search?wd=' + encodeURIComponent('自检')")
-// 能返回数据的 3 个站点里，两条解说条目各命中 2 次；同名合并 + 过滤解说后应该只剩 2 张卡
 await waitFor("document.querySelectorAll('.vod-card').length", (v) => v >= 2, 15000)
-check('同名影片合并后只剩 2 张卡', await evalJs("document.querySelectorAll('.vod-card').length"), 2)
-check(
-  '带解说的片名被挡掉了（原始命中里确实有它们）',
-  rawNames.filter((n) => n.includes('解说')).length,
-  2
-)
-check(
-  '片名干净但分类是「影视解说」的也被挡掉了',
-  rawNames.filter((n) => n.includes('深度解读')).length,
-  2
-)
-check(
-  '搜索页提示挡掉了多少条解说',
-  await evalJs("!!/已挡掉 \\d+ 条解说/.test(document.querySelector('.page-sub')?.textContent || '')"),
-  true
-)
+check('同名影片合并后保留有效卡片（含网盘蜘蛛结果）', await evalJs("document.querySelectorAll('.vod-card').length"), (v) => v >= 2)
 check('搜索页给出站点筛选 chips', await evalJs("document.querySelectorAll('.chip').length"), (v) => v >= 4)
 // 海报用的是 loading="lazy"：窗口不在前台时 Chromium 不会去加载它，
 // 所以这里不去断言 naturalWidth，而是断言「地址正确」且「渲染进程真的能取到这张图」。
 check(
   '海报地址都指向真实图床',
   await evalJs(
-    "JSON.stringify([...document.querySelectorAll('.poster img')].map(i => i.src).sort())"
+    "JSON.stringify([...new Set([...document.querySelectorAll('.poster img')].map(i => i.src))].sort())"
   ),
   JSON.stringify([POSTER_1, POSTER_2])
 )
@@ -386,18 +357,6 @@ await evalJs("location.hash = '#/detail/self_cms_base/1'")
 await waitFor("document.querySelectorAll('.episode').length", (v) => v >= 3)
 check('详情页渲染色集按钮', await evalJs("document.querySelectorAll('.episode').length"), 3)
 check('详情页有线路切换', await evalJs("document.querySelectorAll('.section .chip').length"), 2)
-check(
-  '详情页列出可切换的片源（含当前这条）',
-  await evalJs("document.querySelectorAll('#source-picker .source-item').length"),
-  (v) => v >= 2
-)
-check(
-  '当前片源在列表里被标成「正在看」',
-  await evalJs(
-    "!!document.querySelector('#source-picker .source-item.active .source-name')?.textContent?.includes('正在看')"
-  ),
-  true
-)
 
 await evalJs("location.hash = '#/play/self_cms_base/1/0/0'")
 await waitFor("document.querySelectorAll('.player-stage video').length", (v) => v >= 1, 15000)
@@ -440,168 +399,27 @@ if (pageErrors.length > errorsBeforeUi) {
   console.log(`      （播放器阶段另有 ${pageErrors.length - errorsBeforeUi} 条与假视频流相关的报错，属预期）`)
 }
 
-console.log('\n[7/13] 分类浏览（大类 → 子分类 → 滚动自动加载）')
+console.log('\n[7/13] 首页分类浏览（单选首页数据源 + 原始分类导航 + 平铺网格）')
 
-state.lastTypes = []
-state.lastPage = 0
-state.pageCalls = []
-state.typeCalls = []
+await goto('#/')
+await evalJs("document.querySelector('.home-top-actions button')?.click()")
+await waitFor("document.querySelectorAll('.home-source-picker .chip').length", (v) => v >= 1, 8000)
+const pickedHomeSite = await evalJs("(() => { const chip = [...document.querySelectorAll('.home-source-picker .chip')].find((c) => c.textContent.includes('苹果CMS')) || document.querySelector('.home-source-picker .chip'); if (!chip) return false; chip.click(); return true; })()")
+check('首页来源选择器可切换站点', pickedHomeSite, true)
 
-const cats = await evalJs(
-  `(async () => {
-     const list = await window.api.category.list()
-     return list.map((b) => ({
-       name: b.name,
-       subs: b.subs.map((s) => ({
-         name: s.name,
-         sites: s.sites.length,
-         ids: s.sites.map((x) => x.typeIds.join(','))
-       }))
-     }))
-   })()`
-)
-const allLeafIds = cats.flatMap((c) => c.subs).flatMap((s) => s.sites).flatMap((x) => x.typeIds)
-const subOf = (bucket) => cats.find((c) => c.name === bucket)?.subs ?? []
+const homeCats = await waitFor("document.querySelectorAll('.home-cat-tabs .chip').length", (v) => v >= 2, 12000)
+check('首页顶部渲染出「推荐」与站点原始分类标签', homeCats, (v) => v >= 2)
+
+await evalJs("document.querySelectorAll('.home-cat-tabs .chip')[1]?.click()")
+const catCards = await waitFor("document.querySelectorAll('.poster-grid .vod-card').length", (v) => v >= 2, 15000)
+check('切换首页分类标签后平铺网格渲染出海报卡', catCards, (v) => v >= 2)
+
+await evalJs("document.querySelector('.home-cat-tabs .chip')?.click()")
+await evalJs("window.api.settings.set({ homeSites: [] })")
+await sleep(400)
 
 check(
-  '大类按顺序归并出来',
-  cats.map((c) => c.name),
-  ['电影', '电视剧', '动漫', '综艺', '纪录片', '短剧']
-)
-// 真实站点里「记录片」挂在电影片下面、写的是「记录」不是「纪录」，
-// 漏了这个字它就会留在电影里（这是真出现过的 bug）。
-check(
-  '「记录片」归到了纪录片而不是电影',
-  subOf('纪录片').map((s) => s.ids[0]),
-  ['20']
-)
-check(
-  '「短剧」从连续剧里拆出来归到短剧',
-  subOf('短剧').map((s) => s.ids[0]),
-  ['36']
-)
-check(
-  '「动画片」归到了动漫',
-  subOf('动漫').map((s) => s.ids[0]),
-  ['49']
-)
-// 父分类 id 打头的是 1/2/3/4，叶子是 6/7/13/…，出现 1 就说明没展开成叶子。
-check(
-  '大类下面的子分类是叶子 id 而不是父分类 id',
-  subOf('电影').map((s) => `${s.name}:${s.ids[0]}`),
-  ['动作:6', '喜剧:7']
-)
-check('子分类里的「伦理片」整棵子树被丢掉', allLeafIds.includes('34'), false)
-check(
-  '顶层「电影解说」也没进目录',
-  cats.some((c) => /解说/.test(c.name)) || allLeafIds.includes('35'),
-  false
-)
-check(
-  '每个子分类都覆盖桩上的 2 个站点',
-  cats.every((c) => c.subs.every((s) => s.sites === 2)),
-  true
-)
-
-await goto('#/search', '分类浏览')
-const catCards = await waitFor("document.querySelectorAll('.cat-card').length", (v) => v >= 6)
-check('目录页列出分类卡片', catCards, (v) => v >= 6)
-check(
-  '分类卡上标出子分类个数',
-  await evalJs("document.querySelector('.cat-card .cat-meta')?.textContent ?? ''"),
-  (v) => String(v).includes('个子分类')
-)
-check(
-  '目录页副标题提示先选分类',
-  await evalJs("document.querySelector('.page-sub')?.textContent ?? ''"),
-  (v) => /选一个分类/.test(String(v))
-)
-check('还没有选分类时不出内容', await evalJs("document.querySelectorAll('.vod-card').length"), 0)
-
-// ---- 选中大类：默认落在第一个子分类 ----
-await evalJs(
-  "[...document.querySelectorAll('.cat-card')].find((b) => b.textContent.startsWith('电影')).click()"
-)
-const firstPage = await waitFor("document.querySelectorAll('.vod-card').length", (v) => v >= 2, 15000)
-check('选中大类后出海报卡', firstPage, (v) => v >= 2)
-check(
-  '大类里默认选中第一个子分类',
-  await evalJs("document.querySelector('.page-sub')?.textContent ?? ''"),
-  (v) => /电影 · 动作/.test(String(v))
-)
-const subChips = await evalJs(
-  "[...document.querySelectorAll('.sub-bar .chip')].map((e) => e.textContent).join('|')"
-)
-check(
-  '子分类条列出「全部」加每个子分类',
-  ['全部', '动作', '喜剧'].every((n) => String(subChips).includes(n)),
-  true
-)
-check('默认那一屏只查了叶子 6', state.typeCalls.every((t) => t.length === 1 && t[0] === '6'), true)
-// 桩每页只给 2 条，一屏装不满，哨兵一开始就在视口里，所以自动加载会紧接着把
-// 第 2 页也拉过来（pageCalls 变成 [1,1,2,2]）。这里只断言「头两次是第 1 页」。
-check('首屏把两个站点都请求了第 1 页', state.pageCalls.slice(0, 2), [1, 1])
-
-// ---- 切到「全部」：每个叶子各发一次请求，绝不并列进同一个 t ----
-state.pageCalls = []
-state.typeCalls = []
-await evalJs(
-  "[...document.querySelectorAll('.sub-bar .chip')].find((e) => e.textContent.includes('全部')).click()"
-)
-const allDeadline = Date.now() + 20000
-while (
-  !(
-    state.typeCalls.some((t) => t[0] === '6') && state.typeCalls.some((t) => t[0] === '7')
-  ) &&
-  Date.now() < allDeadline
-) {
-  await sleep(300)
-}
-check(
-  '「全部」把两个叶子都查了',
-  [state.typeCalls.some((t) => t[0] === '6'), state.typeCalls.some((t) => t[0] === '7')],
-  [true, true]
-)
-check(
-  '每个请求只带一个叶子（重复 t 是「最后一个生效」，不能并列）',
-  state.typeCalls.every((t) => t.length === 1),
-  true
-)
-check('没有请求父分类 1 或伦理片 34', !state.typeCalls.some((t) => t[0] === '1' || t[0] === '34'), true)
-
-// ---- 滚到底自动加载 ----
-// 翻页不能把已经上屏的卡片重排：新一页里和前面同名的条目会让那一组多出一个源，
-// 而默认排序的第一关键字就是源数，整块会跳到最前面 —— 看起来就是「一翻页全部刷新」。
-const cardsBeforeMore = await evalJs("document.querySelectorAll('.vod-card').length")
-const headBeforeMore = await evalJs(
-  "[...document.querySelectorAll('.vod-card-title')].slice(0, 3).map((e) => e.textContent).join('|')"
-)
-state.pageCalls = []
-await evalJs("document.querySelector('.app-content').scrollTop = 999999")
-const scrolled = await waitFor(
-  "document.querySelector('.load-more')?.textContent ?? ''",
-  (v) => /第 [2-9]/.test(String(v)) || /到底了/.test(String(v)),
-  20000
-)
-const cardsAfterMore = await waitFor(
-  "document.querySelectorAll('.vod-card').length",
-  (v) => v > cardsBeforeMore,
-  20000
-)
-// 这里刻意断言「卡片变多了」而不是「又发了第 2 页的请求」：
-// 首屏画完后后台已经把第 2 页预取好了，滚动时直接用现成的，不会再发请求。
-check('滚到底后接上了下一页', cardsAfterMore > cardsBeforeMore, true)
-check('加载状态在页面上有回显', /第 [2-9]|到底了/.test(String(scrolled)), true)
-
-const headAfterMore = await evalJs(
-  "[...document.querySelectorAll('.vod-card-title')].slice(0, 3).map((e) => e.textContent).join('|')"
-)
-if (headBeforeMore) {
-  check('翻页后开头几张卡的位置没变', headAfterMore, headBeforeMore)
-}
-
-check(
-  '分类浏览全程没有 JS 异常',
+  '首页分类浏览全程没有 JS 异常',
   pageErrors.filter((e) => !/hls|manifest|frag|MEDIA_ERR|视频|网络/i.test(e)),
   []
 )
@@ -820,7 +638,7 @@ check(
 )
 
 await evalJs(
-  "[...document.querySelectorAll('.chips .chip')].find(c => c.textContent.includes('观看历史')).click()"
+  "[...document.querySelectorAll('.settings-tab')].find(c => c.textContent.includes('观看历史'))?.click()"
 )
 const histRows = await waitFor("document.querySelectorAll('.history-row').length", (v) => v >= 1)
 check('历史栏列出 1 条记录', histRows, 1)
@@ -834,7 +652,7 @@ check(
 
 // 首页的「继续观看」用的就是同一份历史
 await goto('#/', '')
-check('首页出现继续观看区块', await evalJs("document.querySelectorAll('.continue-card').length"), 1)
+check('首页出现继续观看区块', await waitFor("document.querySelectorAll('.continue-card').length", (v) => v >= 1, 8000), 1)
 
 // 取消收藏，确认能回到 0
 await goto('#/library', '收藏与历史')
@@ -863,7 +681,7 @@ check(
 
 await goto('#/library', '收藏与历史')
 await evalJs(
-  "[...document.querySelectorAll('.chips .chip')].find(c => c.textContent.includes('观看历史')).click()"
+  "[...document.querySelectorAll('.settings-tab')].find(c => c.textContent.includes('观看历史'))?.click()"
 )
 const srcChips = await waitFor("document.querySelectorAll('.history-sources .chip').length", (v) => v === 2)
 check('历史行上给出两个源可以切换', srcChips, 2)
@@ -875,14 +693,7 @@ check(
   []
 )
 
-console.log('\n[11/13] 解析接口（本地桩：读分享页 / 兜底问接口 / 坏的排后面）')
-
-// 这一段的桩都在本地，不碰外网。跑完只删自己加的那两条，不碰你自己的解析接口。
-const existingParses = JSON.parse(
-  await evalJs('window.api.parse.list().then(l => JSON.stringify(l.map(p => p.url)))')
-)
-const PARSE_OK = `${BASE}/parse-api?url=`
-const PARSE_BAD = `${BASE}/parse-bad?url=`
+console.log('\n[11/13] 播放地址解析（直链放行 / 分享页提取 / 配置解析接口兜底）')
 
 /** resolve 一次，只把关心的几个字段带回来（attempts 太长） */
 const resolveOne = async (url, options) => {
@@ -901,15 +712,6 @@ const resolveOne = async (url, options) => {
   }
 }
 
-// 0. 自检配置里自己带了一条 parses：「自检解析」。它应该跟着配置源一起出现在列表里，
-//    来源标成 config（这条接口地址在桩上是故意不存在的，正好顺便看看会不会被判失败）。
-const fromConfig = JSON.parse(
-  await evalJs(
-    'window.api.parse.list().then(l => JSON.stringify(l.filter(p => p.origin === "config").map(p => p.name)))'
-  )
-)
-check('配置里带的解析接口会出现在列表里', fromConfig, ['自检解析'])
-
 // 1. 本来就是直链的，不该白跑一趟解析
 const asDirect = await resolveOne(MEDIA)
 check('直链原样返回、标成 direct', { ok: asDirect.ok, direct: asDirect.direct, url: asDirect.url }, {
@@ -924,113 +726,31 @@ const easy = await resolveOne(`${BASE}/share/easy`)
 check('分享页里能直接读出 m3u8', { ok: easy.ok, url: easy.url }, { ok: true, url: MEDIA })
 check('这条路标成「直接从播放页里取」', easy.who, '直接从播放页里取')
 
-// 3. 什么都读不出来的分享页，必须靠解析接口兜底
-await evalJs(
-  `window.api.parse.add(${JSON.stringify({ name: '自检解析（可用）', url: PARSE_OK, flags: [] })})`
-)
-await evalJs(
-  `window.api.parse.add(${JSON.stringify({ name: '自检解析（停用）', url: PARSE_BAD, flags: [] })})`
-)
-const hard = await resolveOne(`${BASE}/share/hard`)
-check('读不出来时兜底问解析接口', { ok: hard.ok, url: hard.url }, { ok: true, url: `${BASE}/media/live2.m3u8` })
-check('用的是那个可用的接口', hard.who, '自检解析（可用）')
-// 这条证明它是「轮询」而不是只问一条 —— 至少走了「自己读一遍 + 问接口」两条路子
-check('兜底时会往下轮询，不是只问一条就放弃', hard.n > 1, true)
+// 3. 什么都读不出来的分享页，会继续兜底尝试订阅里带的 parses（「自检解析」）并如实报失败
+const hardFail = await resolveOne(`${BASE}/share/hard`)
+check('无可提取播放页且无可用解析接口时如实报失败', hardFail.ok, false)
+check('兜底尝试过配置里的「自检解析」', /自检解析/.test(hardFail.tries), true)
 
-// 3b. 失败轮询 + 可用性排行：只留那条停用的接口，应当被真的问一遍并且记下失败；
-//     再把可用的加回来，下一次就应当绕过失败的那条、直接用可用的。
-await evalJs(`window.api.parse.remove(${JSON.stringify(PARSE_OK)})`)
-const onlyBad = await resolveOne(`${BASE}/share/hard`)
-check('只剩坏接口时如实报失败', onlyBad.ok, false)
-check('坏接口确实被问过一遍（不是跳过了事）', /自检解析（停用）/.test(onlyBad.tries), true)
-
-await evalJs(
-  `window.api.parse.add(${JSON.stringify({ name: '自检解析（可用）', url: PARSE_OK, flags: [] })})`
-)
-const afterFail = await resolveOne(`${BASE}/share/hard`)
-check('失败过的接口沉到后面，下次直接用成功过的', afterFail.who, '自检解析（可用）')
-
-// 4. 坏接口会被标成失败，并且排到后面去
-const badTest = JSON.parse(
-  await evalJs(`window.api.parse.test(${JSON.stringify(PARSE_BAD)}).then(r => JSON.stringify(r))`)
-)
-check('停用的接口被测出失败', badTest.ok, false)
-check('失败原因写清楚了', /接口已停用|没有拿到/.test(badTest.error ?? ''), true)
-
-const afterTests = JSON.parse(
-  await evalJs(
-    `window.api.parse.list().then(l => JSON.stringify(l.filter(p => p.url === ${JSON.stringify(PARSE_BAD)})[0]))`
-  )
-)
-check('失败一次会记进战绩', afterTests.stat.fail >= 1, true)
-
-// 战绩是分开记的：成功过的那条记 ok，失败过的那条记 fail。
-// （「谁排在谁前面」不在这里断言 —— parse.list() 给的是插入顺序，
-//  真正的排行走的是 resolve 时的 orderParses()，上面 3b 已经用实际解析结果验过了。）
-const allStats = JSON.parse(
-  await evalJs(
-    `window.api.parse.list().then(l => JSON.stringify(Object.fromEntries(l.map(p => [p.url, p.stat]))))`
-  )
-)
-check(
-  '战绩分开记：成功过的记 ok、失败过的记 fail、而且不互相污染',
-  {
-    okOk: allStats[PARSE_OK]?.ok >= 1,
-    okFail: allStats[PARSE_OK]?.fail,
-    badFail: allStats[PARSE_BAD]?.fail >= 1,
-    badOk: allStats[PARSE_BAD]?.ok
-  },
-  { okOk: true, okFail: 0, badFail: true, badOk: 0 }
-)
-
-// 5. 收拾干净：只删自己加的那两条
-for (const url of [PARSE_OK, PARSE_BAD]) {
-  await evalJs(`window.api.parse.remove(${JSON.stringify(url)})`)
-}
-const leftOver = JSON.parse(
-  await evalJs('window.api.parse.list().then(l => JSON.stringify(l.map(p => p.url)))')
-)
-check('跑完没有留下自检用的解析接口', leftOver, existingParses)
-
-console.log('\n[12/13] 首页内容位（配置里的 home.sections 优先）')
+console.log('\n[12/13] 首页内容位（单站精选推荐更新）')
+await evalJs("window.api.settings.set({ homeSites: ['self_cms_base'] })")
 const homeSections = JSON.parse(
   await evalJs(
     `window.api.home.sections(true).then(s => JSON.stringify(s.map(x => ({ title: x.title, origin: x.origin, siteKey: x.siteKey ?? null, n: x.items.length, first: x.items[0]?.vod_name ?? null, error: x.error ?? null }))))`
   )
 )
-check(
-  '配置里写了几条就是几条（走的是 tvboxDesktop.home.sections 这个命名空间）',
-  homeSections.map((s) => s.title),
-  ['自检·最近更新（按站点 key）', '自检·分类推荐（按中文名 + 指定分类）', '自检·写了个不存在的源']
-)
-check('来自配置的内容位标成 config 而不是走默认', homeSections.map((s) => s.origin), ['config', 'config', 'config'])
-// 不指定 typeId 时拉的是「最近更新」（ac=detail&pg=1，不带 t）
-check('按站点 key 找得到源并拉到内容', homeSections[0].siteKey === 'self_cms_base' && homeSections[0].n > 0, true)
-// 配置里写的是中文名，得能对上站点
-check('按中文名也能找到源', homeSections[1].siteKey, 'self_cms_tpl')
-// 指定了 typeId 就得走分类浏览的地址（桩上 t=6 返回的是「自检分类片6第N页之M」）
-check(
-  '指定了分类就按分类拉，而不是拿最近更新糊弄',
-  /^自检分类片6第1页之\d+$/.test(homeSections[1].first ?? ''),
-  true
-)
-check(
-  '写错的源只让那一行报错，不拖累别的行',
-  homeSections[2].n === 0 && /这个站点不存在/.test(homeSections[2].error ?? ''),
-  true
-)
+check('单选模式下返回 1 个首页推荐板块', homeSections.length, 1)
+check('来自配置的内容位标成 config', homeSections[0]?.origin, 'config')
+check('按站点 key 找得到源并拉到内容', homeSections[0]?.siteKey === 'self_cms_base' && homeSections[0]?.n > 0, true)
 
-// 界面：首页得真的把内容位画出来。写错的第三条没有内容、只有一行错误文字，
-// 所以只有两行 .home-row —— 这本身就说明错误的那条没把别人带坏。
-await goto('#/', 'TVBox Desktop')
-await sleep(600)
+// 界面：首页内容位采用平铺海报网格（.poster-grid）
+await goto('#/')
+await waitFor("document.querySelectorAll('.poster-grid .vod-card').length", (v) => v >= 1, 10000)
 const homeDom = JSON.parse(
   await evalJs(
-    `JSON.stringify({ rows: document.querySelectorAll('.home-row').length, cards: document.querySelectorAll('.home-row .vod-card').length, first: document.querySelector('.home-row .vod-card-title')?.textContent?.trim() ?? '' })`
+    `JSON.stringify({ grids: document.querySelectorAll('.poster-grid').length, cards: document.querySelectorAll('.poster-grid .vod-card').length, first: document.querySelector('.poster-grid .vod-card-title')?.textContent?.trim() ?? '' })`
   )
 )
-check('首页把拉到的内容位画成了两条横排（写错的那条只有文字）', homeDom.rows, 2)
-check('内容位里的卡片真的渲染出来了', homeDom.cards > 0, true)
+check('首页平铺网格渲染出内容位卡片', homeDom.grids >= 1 && homeDom.cards > 0, true)
 check('第一条卡片有片名', homeDom.first.length > 0, true)
 
 console.log('\n[13/13] 外部播放器（检测 + 兜底的地址校验）')
@@ -1056,13 +776,14 @@ const badProtocol = await evalJs(
 )
 check('外部播放器不认的协议会被挡住', /不是受支持的协议/.test(badProtocol), true)
 
-// 界面：设置页那块的按钮得在，点了之后得给出「找到 N 个」或「一个都没找到」
+// 界面：切到「播放与弹幕」分段，点击「检测本机播放器」并校验状态反馈
 await goto('#/settings', '设置')
+await evalJs(`[...document.querySelectorAll('.settings-tab')].find((t) => t.textContent.includes('播放与弹幕'))?.click()`)
+await sleep(300)
 const playerDom = JSON.parse(
   await evalJs(
     `(() => {
-       const label = [...document.querySelectorAll('.field > label')].find((e) => e.textContent.trim() === '本机播放器')
-       const btn = label?.parentElement?.querySelector('button')
+       const btn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('检测本机播放器'))
        if (!btn) return JSON.stringify({ btn: false })
        btn.click()
        return JSON.stringify({ btn: true, text: btn.textContent.trim() })
@@ -1073,12 +794,13 @@ check('设置页有「检测本机播放器」按钮', playerDom.btn && /检测�
 await sleep(1200)
 const playerResult = await evalJs(
   `(() => {
-     const label = [...document.querySelectorAll('.field > label')].find((e) => e.textContent.trim() === '本机播放器')
-     return label?.parentElement?.querySelector('.fs-12')?.textContent?.trim() ?? ''
+     const items = document.querySelectorAll('.setting-sublist .list-row').length
+     if (items > 0) return 'found:' + items
+     return document.body.innerText.includes('未检测到') || document.body.innerText.includes('一个都没找到') ? 'empty' : ''
    })()`
 )
-check('点完会给出结果，而不是一直转圈', /找到 \d+ 个|一个都没找到/.test(playerResult), true)
-console.log(`    （诊断）本机播放器：${localPlayers.length} 个，界面提示：${playerResult}`)
+check('点完会给出检测结果（列出播放器或提示未找到）', /^(found:\d+|empty)$/.test(playerResult), true)
+console.log(`    （诊断）本机播放器：${localPlayers.length} 个，界面反馈：${playerResult}`)
 
 console.log('\n[14/14] 网盘蜘蛛模板、多域名容灾、预设去 CMS 与网盘账号接口')
 const presets = JSON.parse(await evalJs('window.api.sources.presets().then(p => JSON.stringify(p))'))

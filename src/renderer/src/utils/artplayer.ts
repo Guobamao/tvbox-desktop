@@ -18,7 +18,11 @@ function formatSpeed(bytesPerSec: number): string {
 }
 
 /** 给 hls.js 的分片请求带上 Referer：不少 CDN 会校验来源 */
-function makeM3u8Loader(referer?: string, onSpeed?: (bytesPerSec: number) => void) {
+function makeM3u8Loader(
+  referer?: string,
+  onSpeed?: (bytesPerSec: number) => void,
+  onNetworkFallback?: () => boolean
+) {
   return function playM3u8(video: HTMLVideoElement, url: string, art: Artplayer): void {
     const host = art as Artplayer & { hls?: Hls }
     if (host.hls) {
@@ -80,7 +84,20 @@ function makeM3u8Loader(referer?: string, onSpeed?: (bytesPerSec: number) => voi
       })
 
       let recovered = 0
+      let fellBack = false
       hls.on(Hls.Events.ERROR, (_event, data) => {
+        const code = (data.response as { code?: number } | undefined)?.code
+        if (
+          !fellBack &&
+          onNetworkFallback &&
+          data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          (code === 403 || code === 0 || data.fatal)
+        ) {
+          if (onNetworkFallback()) {
+            fellBack = true
+            return
+          }
+        }
         if (!data.fatal) return
         // 直播流断线是常态，先自己救两次，救不回来才告诉用户
         if (recovered < 2) {
@@ -117,6 +134,8 @@ export interface ArtOptions {
   subtitles?: SubtitleTrack[]
   /** 探测到 MKV/HEVC 有声黑屏（videoWidth === 0）时回调 */
   onVideoNoFrame?: () => void
+  /** HLS 遭 Chromium TLS/HTTP2/403 拦截时触发，返回 true 表示已接管回退 */
+  onHlsNetworkFallback?: () => boolean
   /** 点播弹幕展示配置（直播不传） */
   danmaku?: {
     items?: DanmakuItem[]
@@ -201,10 +220,14 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       ? {
           type: 'm3u8' as const,
           customType: {
-            m3u8: makeM3u8Loader(opts.referer, (bps) => {
-              lastHlsSpeedAt = Date.now()
-              setSpeedText?.(bps)
-            })
+            m3u8: makeM3u8Loader(
+              opts.referer,
+              (bps) => {
+                lastHlsSpeedAt = Date.now()
+                setSpeedText?.(bps)
+              },
+              opts.onHlsNetworkFallback
+            )
           }
         }
       : {}),

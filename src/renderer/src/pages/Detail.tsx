@@ -299,7 +299,7 @@ export function Detail(): JSX.Element {
             </div>
           ) : (
             <div className="banner banner-warn" style={{ marginTop: 8 }}>
-              这个站点没有返回可播放的剧集地址，{detail.netdiskNotices?.length ? '请检查下方网盘提示或' : ''}换一个来源试试。
+              当前站点未返回可播放的剧集，{detail.netdiskNotices?.length ? '请检查下方网盘提示或' : ''}换个来源试试。
             </div>
           )}
 

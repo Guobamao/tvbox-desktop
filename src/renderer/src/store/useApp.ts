@@ -18,7 +18,7 @@ import type {
   Vod,
   VodDetail
 } from '@shared/types'
-import { isCommentary, normalizeName, scoreCandidate } from '@/utils/normalize'
+import { normalizeName, scoreCandidate } from '@/utils/normalize'
 
 export interface Toast {
   id: number
@@ -217,7 +217,6 @@ export function mergeResults(
   results: SiteSearchResult[],
   options: {
     keyword?: string
-    filterCommentary?: boolean
     /**
      * 上一轮已经上屏的顺序（归一化片名 → 名次），只有分类浏览翻页时会传。
      * 传了就把老卡片原样排在前面、新一页的追在后面。
@@ -225,18 +224,14 @@ export function mergeResults(
     previousOrder?: Map<string, number>
   } = {}
 ): { merged: MergedVod[]; hidden: number } {
-  const { keyword = '', filterCommentary = true } = options
+  const { keyword = '' } = options
   const groups = new Map<string, Vod[]>()
-  let hidden = 0
+  const hidden = 0
 
   for (const result of results) {
     for (const vod of result.list) {
       const name = (vod.vod_name ?? '').trim()
       if (!name) continue
-      if (filterCommentary && isCommentary(name, vod.type_name)) {
-        hidden++
-        continue
-      }
       const key = normalizeName(name)
       if (!key) continue
       const bucket = groups.get(key)
@@ -304,8 +299,7 @@ export function mergeResults(
 export function findSourceGroup(
   results: SiteSearchResult[],
   current: { siteKey: string; vodId: string; vodName: string },
-  siteNames: Map<string, string>,
-  filterCommentary = true
+  siteNames: Map<string, string>
 ): Vod[] {
   const target = normalizeName(current.vodName)
   const picked = new Map<string, Vod>()
@@ -313,7 +307,6 @@ export function findSourceGroup(
   if (target) {
     for (const result of results) {
       for (const vod of result.list) {
-        if (filterCommentary && isCommentary(vod.vod_name, vod.type_name)) continue
         if (normalizeName(vod.vod_name) !== target) continue
         const prev = picked.get(vod.siteKey)
         // 每个站点只留一条：正在看的这条永远保留，其余取信息更全的

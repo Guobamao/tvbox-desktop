@@ -20,9 +20,7 @@ import type {
   NetdiskAccountStatus,
   NetdiskProviderId,
   PlayerInfo,
-  ParseInfo,
   ParseResult,
-  ParseTestResult,
   QrLoginSession,
   QrPollResult,
   SearchOptions,
@@ -135,22 +133,14 @@ const api = {
   },
 
   parse: {
-    list: (): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseList),
     /** 网页型地址走解析换直链；直链会原样返回（direct=true）；网盘地址走蜘蛛+网盘取链 */
     resolve: (
       url: string,
       options?: { flag?: string; prefer?: string; siteKey?: string }
     ): Promise<ParseResult> => ipcRenderer.invoke(IPC.parseResolve, url, options ?? {}),
-    test: (url: string, target?: string): Promise<ParseTestResult> =>
-      ipcRenderer.invoke(IPC.parseTest, url, target),
-    add: (input: {
-      name?: string
-      type?: number
-      url: string
-      flags?: string[]
-    }): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseAdd, input),
-    remove: (url: string): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseRemove, url),
-    resetStats: (): Promise<ParseInfo[]> => ipcRenderer.invoke(IPC.parseResetStats)
+    /** 将被 Chromium 拦截的第三方 HLS 流切到主进程本地 HTTP/1.1 代理 */
+    proxyHls: (url: string, referer?: string): Promise<string> =>
+      ipcRenderer.invoke(IPC.parseProxyHls, url, referer)
   },
 
   netdisk: {

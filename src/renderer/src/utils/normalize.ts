@@ -62,24 +62,6 @@ export function normalizeName(name: string): string {
 }
 
 /**
- * 解说 / 二创类内容。用户明确要求「去除掉每个源的电影解说」。
- *
- * 这些条目在采集站上通常是几分钟的解说短片，和正片同名同封面，
- * 混在搜索结果里非常干扰，而且点进去往往只有一集。
- *
- * 两条线索都用上：
- *   · 片名，例如「庆余年[电影解说]」「XX一口气看完」
- *   · 分类，例如 vod_class/vod_type_name = 「影视解说」「电影解说」
- * 只按片名判断会漏掉那些片名干净、靠分类标记的条目。
- */
-const COMMENTARY_RE = /(解说|速看|盘点|混剪|拆解|影评|剧情介绍|一口气看完|分钟看完)/
-
-/** 片名或分类看起来是不是解说/二创内容 */
-export function isCommentary(name: string, typeName?: string): boolean {
-  return COMMENTARY_RE.test(name ?? '') || COMMENTARY_RE.test(typeName ?? '')
-}
-
-/**
  * 把同名影片的候选按「信息量」排序，用来挑代表条目。
  * 有海报、有备注、有评分的排前面——这样合并后的卡片看起来最完整。
  */

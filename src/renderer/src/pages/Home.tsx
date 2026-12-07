@@ -28,7 +28,6 @@ export function Home(): JSX.Element {
   const settings = useApp((s) => s.settings)
   const updateSettings = useApp((s) => s.updateSettings)
 
-  const filterCommentary = settings?.filterCommentary ?? true
   const selectedKey = settings?.homeSites?.[0] ?? ''
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -99,12 +98,12 @@ export function Home(): JSX.Element {
       ? orderRef.current.map
       : undefined
 
-  const { merged, hidden } = useMemo(
+  const { merged } = useMemo(
     () =>
       isCategory
-        ? mergeResults(browse.results, { keyword: '', filterCommentary, previousOrder })
-        : { merged: [], hidden: 0 },
-    [isCategory, browse.results, filterCommentary, previousOrder]
+        ? mergeResults(browse.results, { keyword: '', previousOrder })
+        : { merged: [] },
+    [isCategory, browse.results, previousOrder]
   )
 
   useEffect(() => {
@@ -212,7 +211,7 @@ export function Home(): JSX.Element {
               ) : null}
             </>
           ) : (
-            <span className="fs-13 text-3">未选择首页内容位来源</span>
+            <span className="fs-13 text-3">未选择首页来源</span>
           )}
         </div>
 
@@ -239,25 +238,14 @@ export function Home(): JSX.Element {
           ) : null}
 
           {isCategory ? (
-            <>
-              <button
-                type="button"
-                className={`chip ${filterCommentary ? 'active' : ''}`}
-                title="隐藏「XX解说 / 一口气看完」这类和正片同名的二创短片"
-                onClick={() => void updateSettings({ filterCommentary: !filterCommentary })}
-              >
-                <Icon name="filter" size={13} /> 过滤解说
-                {hidden ? <span className="chip-count">{hidden}</span> : null}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={browse.running}
-                onClick={() => void browseCategory(browse.bucket, browse.sub)}
-              >
-                {browse.running ? <span className="spin" /> : <Icon name="refresh" size={13} />} 刷新
-              </button>
-            </>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={browse.running}
+              onClick={() => void browseCategory(browse.bucket, browse.sub)}
+            >
+              {browse.running ? <span className="spin" /> : <Icon name="refresh" size={13} />} 刷新
+            </button>
           ) : null}
         </div>
       </div>
@@ -267,10 +255,10 @@ export function Home(): JSX.Element {
           <div className="home-source-picker-head">
             <div>
               <div className="fs-13" style={{ fontWeight: 600 }}>
-                选择首页内容位来源
+                选择首页来源
               </div>
               <div className="fs-12 text-3">
-                点选任意影视源立即切换，首页推荐与顶部大类均来自所选站点。
+                点选任意影视源即可切换，推荐内容与顶部分类均来自所选站点。
               </div>
             </div>
             {selectedSite ? (
@@ -354,8 +342,8 @@ export function Home(): JSX.Element {
           {!selectedSite ? (
             <EmptyState
               icon={<Icon name="layers" size={26} />}
-              title="未选择首页内容位来源"
-              desc="点击下方按钮选择一个影视源后，首页将展示该站的推荐更新与顶部大类分类。"
+              title="未选择首页来源"
+              desc="选择一个影视源后，首页将展示该站的推荐更新与分类内容。"
               actions={
                 homeSupportedSites.length ? (
                   <button
@@ -459,7 +447,7 @@ export function Home(): JSX.Element {
                 title={browse.running ? '正在加载…' : '这里还没有内容'}
                 desc={
                   browse.running
-                    ? '正在从当前首页来源拉取分类内容…'
+                    ? '正在拉取分类内容…'
                     : '换个分类试试，或切换其他首页来源。'
                 }
               />
@@ -495,7 +483,7 @@ export function Home(): JSX.Element {
             <details className="failed-sites">
               <summary>
                 加载失败
-                <span className="text-3 fs-12">（点开看原因）</span>
+                <span className="text-3 fs-12">（点击查看原因）</span>
               </summary>
               <div className="list">
                 {failedSites.map((r) => (

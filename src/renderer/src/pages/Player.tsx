@@ -218,6 +218,7 @@ export function Player(): JSX.Element {
         mount(fallbackTranscodeUrl, subtitles, undefined)
         return true
       }
+      let hlsFallbackUsed = /^http:\/\/127\.0\.0\.1:/i.test(url)
       art = createArt(el, {
         url,
         referer,
@@ -234,6 +235,19 @@ export function Player(): JSX.Element {
         },
         onVideoNoFrame: () => {
           if (!fallbackToTranscode('原画编码暂不支持内嵌解码')) setCodecWarn(true)
+        },
+        onHlsNetworkFallback: () => {
+          if (hlsFallbackUsed || !alive || !/^https?:/i.test(url)) return false
+          hlsFallbackUsed = true
+          void window.api.parse
+            .proxyHls(url, referer)
+            .then((proxyUrl) => {
+              if (!alive || artRef.current !== art) return
+              setResolveNote('已自动切换稳定通道播放')
+              mount(proxyUrl, subtitles, fallbackTranscodeUrl)
+            })
+            .catch(() => undefined)
+          return true
         }
       })
       artRef.current = art
@@ -680,7 +694,7 @@ export function Player(): JSX.Element {
 
           {codecWarn && !error ? (
             <div className="banner banner-warn">
-              检测到当前画面可能无法在浏览器硬解（HEVC / MKV）：
+              当前原画格式在内置播放器中可能无法正常出画：
               <button
                 type="button"
                 className="btn btn-sm"

@@ -1,4 +1,4 @@
-import type { ParseAttempt, ParseInfo, ParseItem, ParseResult, ParseStat, ParseTestResult, SubtitleTrack } from '@shared/types'
+import type { ParseAttempt, ParseInfo, ParseItem, ParseResult, ParseStat, SubtitleTrack } from '@shared/types'
 import { DEFAULT_UA, decodeResponse, parseLooseJson, request } from './http'
 import { registerStream } from './localProxy'
 import { getSite } from './sites'
@@ -31,9 +31,6 @@ const CUSTOM = 'parses'
 const PARSE_TIMEOUT = 8
 /** 一轮解析最多花多久（毫秒）。轮询完所有接口不能无限等下去 */
 const PARSE_BUDGET = 24_000
-
-/** 设置页「测一下」默认拿这个网页地址当素材 —— 一个公开的视频页 */
-export const SAMPLE_TARGET = 'https://v.qq.com/x/cover/mzc00200mp8vo9b.html'
 
 /* ---------- 地址判定 ---------- */
 
@@ -280,8 +277,8 @@ function emptyStat(): ParseStat {
   return { ok: 0, fail: 0, lastOk: 0, lastMs: 0 }
 }
 
-/** 配置里带的 + 手动加的，去重后带上战绩 */
-export async function listParses(): Promise<ParseInfo[]> {
+/** 配置里带的 + 本地残留自定义列表，去重后带上战绩 */
+async function listParses(): Promise<ParseInfo[]> {
   const stats = await readStore<Record<string, ParseStat>>(STATS, {})
   const custom = await readStore<ParseItem[]>(CUSTOM, [])
   const out: ParseInfo[] = []
@@ -306,44 +303,6 @@ export async function listParses(): Promise<ParseInfo[]> {
   for (const item of await configParses()) push(item, 'config')
   for (const item of Array.isArray(custom) ? custom : []) push(item, 'custom')
   return out
-}
-
-export async function addParse(input: {
-  name?: string
-  type?: number
-  url: string
-  flags?: string[]
-}): Promise<ParseInfo[]> {
-  const url = (input.url ?? '').trim()
-  if (!/^https?:\/\//i.test(url)) throw new Error('解析接口地址要以 http(s):// 开头')
-  const all = await listParses()
-  if (all.some((p) => p.url === url)) throw new Error('这条解析接口已经有了')
-
-  const custom = await readStore<ParseItem[]>(CUSTOM, [])
-  const flags = (input.flags ?? []).map((f) => f.trim()).filter(Boolean)
-  custom.push({
-    name: (input.name ?? '').trim() || url,
-    type: Number(input.type ?? 1),
-    url,
-    ext: flags.length ? { flag: flags } : undefined
-  })
-  writeStore(CUSTOM, custom)
-  return listParses()
-}
-
-export async function removeParse(url: string): Promise<ParseInfo[]> {
-  const custom = await readStore<ParseItem[]>(CUSTOM, [])
-  writeStore(
-    CUSTOM,
-    custom.filter((item) => (item.url ?? '').trim() !== url.trim())
-  )
-  return listParses()
-}
-
-/** 清空可用性排行（换了网络环境、或者想重新比一遍时用） */
-export async function resetParseStats(): Promise<ParseInfo[]> {
-  writeStore(STATS, {})
-  return listParses()
 }
 
 /* ---------- 排行 ---------- */
@@ -664,22 +623,5 @@ export async function resolvePlayUrl(
     ms: Date.now() - started,
     attempts,
     error: `${attempts.length} 条路子都没能换出地址（${reason}）`
-  }
-}
-
-/** 单独测一条解析接口 */
-export async function testParse(parseUrl: string, target?: string): Promise<ParseTestResult> {
-  const use = (target ?? '').trim() || SAMPLE_TARGET
-  const list = await listParses()
-  const item = list.find((p) => p.url === parseUrl)
-  if (!item) throw new Error('没有这条解析接口')
-  const attempt = await tryParse(item, use)
-  await recordStat(item.url, attempt)
-  return {
-    ok: attempt.ok,
-    ms: attempt.ms,
-    target: use,
-    url: attempt.url,
-    error: attempt.error
   }
 }

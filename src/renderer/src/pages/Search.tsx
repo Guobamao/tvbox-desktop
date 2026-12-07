@@ -20,8 +20,6 @@ export function Search(): JSX.Element {
   const search = useApp((s) => s.search)
   const runSearch = useApp((s) => s.runSearch)
   const clearSearch = useApp((s) => s.clearSearch)
-  const filterCommentary = useApp((s) => s.settings?.filterCommentary ?? true)
-  const updateSettings = useApp((s) => s.updateSettings)
 
   const wdParam = params.get('wd') ?? ''
   const forceToken = (location.state as { forceSearch?: number } | null)?.forceSearch ?? 0
@@ -84,13 +82,12 @@ export function Search(): JSX.Element {
     }
   }, [wdParam])
 
-  const { merged, hidden } = useMemo(
+  const { merged } = useMemo(
     () =>
       mergeResults(search.results, {
-        keyword: search.wd,
-        filterCommentary
+        keyword: search.wd
       }),
-    [search.results, search.wd, filterCommentary]
+    [search.results, search.wd]
   )
 
   const visible = useMemo(() => {
@@ -135,9 +132,7 @@ export function Search(): JSX.Element {
           <div className="page-title">聚合搜索</div>
           <div className="page-sub">
             {wdParam
-              ? `「${search.wd || wdParam}」· ${okSites.length}/${progressTotal} 个站点有响应 · 命中 ${hitCount} 条 · 合并后 ${merged.length} 部${
-                  hidden ? ` · 已挡掉 ${hidden} 条解说` : ''
-                }`
+              ? `「${search.wd || wdParam}」· ${okSites.length}/${progressTotal} 个站点有响应 · 命中 ${hitCount} 条 · 合并后 ${merged.length} 部`
               : '在顶部搜索框输入片名即可聚合搜索全部已启用影视源'}
           </div>
         </div>
@@ -163,15 +158,6 @@ export function Search(): JSX.Element {
               </button>
             </>
           ) : null}
-          <button
-            type="button"
-            className={`chip ${filterCommentary ? 'active' : ''}`}
-            title="隐藏「XX解说 / 一口气看完」这类和正片同名的二创短片"
-            onClick={() => void updateSettings({ filterCommentary: !filterCommentary })}
-          >
-            <Icon name="filter" size={13} /> 过滤解说
-            {hidden ? <span className="chip-count">{hidden}</span> : null}
-          </button>
         </div>
       </div>
 
@@ -190,7 +176,7 @@ export function Search(): JSX.Element {
         <EmptyState
           icon={<Icon name="search" size={26} />}
           title="输入片名开始聚合搜索"
-          desc="分类浏览已合并到首页，可直接去首页按类型挑选影片。"
+          desc="支持按片名、演员或关键词一次检索所有已启用站点。"
           actions={
             <Link className="btn btn-primary" to="/">
               返回首页
@@ -235,7 +221,7 @@ export function Search(): JSX.Element {
                 title={search.running ? '正在加载…' : '这里还没有内容'}
                 desc={
                   search.running
-                    ? '还有站点在返回数据，结果会陆续出现。'
+                    ? '正在等待其余站点响应，结果会陆续出现。'
                     : '换个关键词试试，或者检查站点是否可用。'
                 }
               />
@@ -246,7 +232,7 @@ export function Search(): JSX.Element {
             <details className="failed-sites">
               <summary>
                 {failedSites.length} 个站点没有返回结果
-                <span className="text-3 fs-12">（点开看原因）</span>
+                <span className="text-3 fs-12">（点击查看原因）</span>
               </summary>
               <div className="list">
                 {failedSites.map((r) => (
