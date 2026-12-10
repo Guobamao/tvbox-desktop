@@ -121,6 +121,7 @@
   padding: 11px 14px;
   border-radius: var(--radius);
   background: #fff;
+  color: var(--text);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-pop);
   font-size: 13px;

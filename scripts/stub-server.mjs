@@ -5,14 +5,27 @@
  *   node scripts/stub-server.mjs
  *
  * 被 scripts/selftest.mjs 复用：
- *   import { createStub, BASE, MEDIA } from './stub-server.mjs'
+ *   import { createStub, listen, fixtureUrls } from './stub-server.mjs'
  */
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 
 export const PORT = 8899
-export const BASE = `http://127.0.0.1:${PORT}`
-export const MEDIA = `${BASE}/media/live.m3u8`
+export const DEFAULT_BASE = `http://127.0.0.1:${PORT}`
+
+export function fixtureUrls(BASE) {
+  return {
+    BASE,
+    MEDIA: `${BASE}/media/live.m3u8`,
+    MEDIA_2: `${BASE}/media/live2.m3u8`,
+    // 故意 404，用于线路体检。
+    DEAD_MEDIA: `${BASE}/media/dead.m3u8`,
+    POSTER_1: `${BASE}/poster-1.svg`,
+    POSTER_2: `${BASE}/poster-2.svg`
+  }
+}
+
+export const { BASE, MEDIA, MEDIA_2, DEAD_MEDIA, POSTER_1, POSTER_2 } = fixtureUrls(DEFAULT_BASE)
 
 /** 1x1 透明 PNG，兜底用（真实站点偶尔会给个 1x1 追踪像素） */
 const PNG = Buffer.from(
@@ -42,13 +55,6 @@ export const PLAY_A = ['自检第01集$' + MEDIA, '自检第02集$' + MEDIA, '�
 export const PLAY_B = ['自检第01集$' + MEDIA, '自检第02集$' + MEDIA].join('#')
 export const PLAY_FROM = '自检线路1$$$自检线路2'
 export const PLAY_URL = PLAY_A + '$$$' + PLAY_B
-
-export const POSTER_1 = `${BASE}/poster-1.svg`
-export const POSTER_2 = `${BASE}/poster-2.svg`
-
-export const MEDIA_2 = `${BASE}/media/live2.m3u8`
-/** 故意 404 的地址，用来验证线路体检能把死链标出来、并把整个频道藏起来 */
-export const DEAD_MEDIA = `${BASE}/media/dead.m3u8`
 
 /**
  * 直播源的两个变体，用来验证两种格式都能吃：
@@ -187,19 +193,26 @@ const listItems = (items) =>
     )
     .join('')
 
-export function createStub() {
+export function createStub(serveSubscription) {
   return createServer((req, res) => {
-    const url = new URL(req.url, BASE)
+    const base = `http://127.0.0.1:${req.socket.localPort}`
+    const url = new URL(req.url, base)
+    const bindUrls = (body) => body.replaceAll(BASE, base)
     state.lastHeaders = req.headers
     const json = (payload) => {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify(payload))
+      res.end(bindUrls(JSON.stringify(payload)))
     }
     const html = (body) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(
-        `<!doctype html><html><head><meta charset="utf-8"><title>自检页面</title></head><body>${body}</body></html>`
+        `<!doctype html><html><head><meta charset="utf-8"><title>自检页面</title></head><body>${bindUrls(body)}</body></html>`
       )
+    }
+
+    if (serveSubscription && url.pathname.startsWith('/subscriptions/')) {
+      serveSubscription(url.pathname.slice('/subscriptions/'.length), json)
+      return
     }
 
     /**
@@ -315,7 +328,7 @@ export function createStub() {
     // /parse-api?url=…：一个「好」的解析接口，回 JSON
     if (url.pathname === '/parse-api') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ code: 1, msg: 'ok', url: MEDIA_2 }))
+      res.end(bindUrls(JSON.stringify({ code: 1, msg: 'ok', url: MEDIA_2 })))
       return
     }
 
@@ -339,20 +352,40 @@ export function createStub() {
 
     if (url.pathname === '/live.txt') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(LIVE_TXT)
+      res.end(bindUrls(LIVE_TXT))
       return
     }
 
     if (url.pathname === '/live.m3u') {
       res.writeHead(200, { 'content-type': 'audio/x-mpegurl; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(LIVE_M3U)
+      res.end(bindUrls(LIVE_M3U))
+      return
+    }
+
+    if (url.pathname === '/danmaku/api/v2/search/anime') {
+      const matches = url.searchParams.get('keyword') === '自检影片甲'
+      json({ animes: matches ? [{ animeId: 1, animeTitle: '自检影片甲' }] : [] })
+      return
+    }
+
+    if (url.pathname === '/danmaku/api/v2/bangumi/1') {
+      json({ bangumi: { episodes: [1, 2, 3].map((episodeId) => ({ episodeId, episodeTitle: `第${episodeId}集` })) } })
+      return
+    }
+
+    if (/^\/danmaku\/api\/v2\/comment\/[123]$/.test(url.pathname)) {
+      const episode = Number(url.pathname.at(-1))
+      const count = [6500, 3, 0][episode - 1]
+      json(Array.from({ length: count }, (_, i) => ({ time: i + 1, text: `自检弹幕 ${i + 1}` })))
       return
     }
 
     if (url.pathname === '/media/live.m3u8' || url.pathname === '/media/live2.m3u8') {
       res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
+      const midroll = '#EXT-X-DISCONTINUITY\n#EXTINF:4,\n/ads/fixture.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:6,\nseg1.ts\n'
       res.end(
-        '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n'
+        '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:6.0,\nseg0.ts\n' +
+        (url.pathname === '/media/live.m3u8' ? midroll : '') + '#EXT-X-ENDLIST\n'
       )
       return
     }
@@ -452,7 +485,13 @@ export function createStub() {
   })
 }
 
-export const listen = (server) => new Promise((r) => server.listen(PORT, '127.0.0.1', r))
+export const listen = (server, port = PORT) => new Promise((resolve, reject) => {
+  server.once('error', reject)
+  server.listen(port, '127.0.0.1', () => {
+    server.removeListener('error', reject)
+    resolve(`http://127.0.0.1:${server.address().port}`)
+  })
+})
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = createStub()

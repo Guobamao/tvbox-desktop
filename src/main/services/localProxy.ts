@@ -570,10 +570,15 @@ async function handleHlsProxy(
     redirect: 'follow',
     headers: {
       'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      ...entry.headers
+      ...entry.headers,
+      ...(clientReq.headers.range ? { Range: clientReq.headers.range } : {})
     },
     signal: AbortSignal.timeout(20_000)
   })
+  if (clientRes.destroyed) {
+    void upstream.body?.cancel().catch(() => undefined)
+    return
+  }
   const ct = upstream.headers.get('content-type') ?? ''
   const isPlaylist = /\.m3u8(\?|$)/i.test(upstream.url) || /mpegurl/i.test(ct)
   if (isPlaylist && upstream.ok) {
@@ -593,8 +598,10 @@ async function handleHlsProxy(
     'access-control-allow-origin': '*',
     'content-type': ct || 'application/octet-stream'
   }
-  const cl = upstream.headers.get('content-length')
-  if (cl) outHeaders['content-length'] = cl
+  for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+    const value = upstream.headers.get(name)
+    if (value) outHeaders[name] = value
+  }
   clientRes.writeHead(upstream.status, outHeaders)
   if (!upstream.body) {
     clientRes.end()
@@ -604,6 +611,7 @@ async function handleHlsProxy(
   nodeStream.on('error', () => {
     if (!clientRes.destroyed) clientRes.destroy()
   })
+  clientRes.once('close', () => nodeStream.destroy())
   nodeStream.pipe(clientRes)
 }
 

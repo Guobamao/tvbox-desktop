@@ -1,43 +1,41 @@
 /**
- * 端到端自检脚本（开发用）。
- *
- * 它做两件事：
- *   1. 起一个本地桩服务器（见 scripts/stub-server.mjs），提供苹果CMS 接口、异常返回、网页规则页、假直播流；
- *   2. 通过 CDP 连到已经用 `--remote-debugging-port=9222` 启动的 dev 窗口，走一遍
- *      「加配置源 → 同步 → 站点列表 → 连通性测试 → 搜索 → 详情 → 选集 → 播放器 → 分类浏览」的真实链路。
- *
- * 用法：
- *   终端 A： npm run dev:debug
- *   终端 B： npm run selftest
- *
- * 依赖：samples/selftest-config.json
+ * `npm run selftest` 启动的端到端测试，使用隔离的 Electron 实例和本地桩数据。
  */
-import { createStub, listen, state, BASE, MEDIA, MEDIA_2, DEAD_MEDIA, POSTER_1, POSTER_2 } from './stub-server.mjs'
+import { once } from 'node:events'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { createStub, DEFAULT_BASE, fixtureUrls, listen, state } from './stub-server.mjs'
 
-const DETAIL_URL = `${BASE}/detail/1`
+const [, , runDir, port] = process.argv
+if (!process.send || !runDir || !/^\d+$/.test(port ?? '')) {
+  throw new Error('请运行 npm run selftest 启动独立的自检实例')
+}
+const profile = join(runDir, 'data')
+const rendererUrl = pathToFileURL(join(runDir, 'out', 'renderer', 'index.html')).href
 
-const CDP = 'http://127.0.0.1:9222'
-
-const stub = createStub()
-await listen(stub)
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-let targets
-try {
-  targets = await (await fetch(`${CDP}/json`)).json()
-} catch {
-  console.error(`连不上调试端口 ${CDP}。请先用「npm run dev:debug」启动开发窗口。`)
-  stub.close()
-  process.exit(1)
+async function findPage() {
+  const deadline = Date.now() + 30_000
+  let urls = []
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(1000)
+      })
+      const targets = (await response.json()).filter((t) => t.type === 'page')
+      urls = targets.map((t) => t.url)
+      const page = targets.find((t) => t.url.split('#')[0] === rendererUrl)
+      if (page?.webSocketDebuggerUrl) return page
+    } catch {
+      // 等 Chromium 加载页面。
+    }
+    await sleep(200)
+  }
+  throw new Error(`未找到独立的自检页面 ${rendererUrl}（发现 ${urls.join('、') || '无页面'}）`)
 }
 
-const page = targets.find((t) => t.type === 'page' && /localhost:5173/.test(t.url)) ?? targets.find((t) => t.type === 'page')
-if (!page) {
-  console.error('调试端口里没有页面目标。')
-  stub.close()
-  process.exit(1)
-}
-
+const page = await findPage()
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 let id = 0
 const pending = new Map()
@@ -45,8 +43,21 @@ const pageErrors = []
 
 function send(method, params = {}) {
   const msgId = ++id
-  ws.send(JSON.stringify({ id: msgId, method, params }))
-  return new Promise((resolve) => pending.set(msgId, resolve))
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error(`CDP 请求超时 ${method}`)), 45_000)
+    function finish(error, result) {
+      clearTimeout(timer)
+      pending.delete(msgId)
+      if (error) reject(error)
+      else resolve(result)
+    }
+    pending.set(msgId, finish)
+    try {
+      ws.send(JSON.stringify({ id: msgId, method, params }))
+    } catch (err) {
+      finish(err)
+    }
+  })
 }
 
 /**
@@ -63,10 +74,7 @@ const recordError = (text) => {
 
 ws.addEventListener('message', (ev) => {
   const msg = JSON.parse(ev.data)
-  if (msg.id && pending.has(msg.id)) {
-    pending.get(msg.id)(msg.result)
-    pending.delete(msg.id)
-  }
+  pending.get(msg.id)?.(msg.error ? new Error(msg.error.message) : null, msg.result)
   if (msg.method === 'Runtime.exceptionThrown') {
     recordError(
       msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text
@@ -76,8 +84,11 @@ ws.addEventListener('message', (ev) => {
     recordError('[console.error] ' + msg.params.args.map((a) => a.value ?? a.description).join(' '))
   }
 })
+ws.addEventListener('close', () => {
+  for (const finish of pending.values()) finish(new Error('自检页面的 CDP 已断开'))
+})
 
-await new Promise((r) => ws.addEventListener('open', r))
+await once(ws, 'open', { signal: AbortSignal.timeout(5000) })
 await send('Runtime.enable')
 
 // 窗口被遮挡 / 最小化时 document.visibilityState 是 hidden，rAF 与 IntersectionObserver
@@ -92,15 +103,8 @@ try {
   // 老版本 Chromium 没有这个域，忽略
 }
 
-// 编辑代码时的中途保存可能给 Vite 留下一次失败的 HMR 报错（"Failed to reload …"），
-// 它会一直挂在页面 console 里，被后面每一条「没有 JS 异常」断言当成新错误抓到。
-// 先刷新一次，既清掉这类陈旧报错，也保证下面跑的是当前这份代码。
-pageErrors.length = 0
-await send('Page.reload')
-await new Promise((r) => setTimeout(r, 3500))
-
-const evalJs = async (expr) => {
-  const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
+const evalJs = async (expr, userGesture = false) => {
+  const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture })
   if (res?.exceptionDetails) return `THREW: ${res.exceptionDetails.exception?.description}`
   return res?.result?.value
 }
@@ -151,11 +155,39 @@ const check = (name, actual, expected) => {
   console.log(`  ${pass ? '✓' : '✗'} ${name}${pass ? '' : `  实际 ${JSON.stringify(actual)}`}`)
 }
 
-// 自检会自己收藏、自己播片写历史，而 [9/13] 段还要把收藏与历史清干净才对得上
-// 数目。所以**在动任何东西之前**先把你真实的收藏与观看记录备份下来，脚本最后
-// 再还原（见末尾）。时间戳没法原样写回（recordHistory 里一定会盖 Date.now()），
-// 还原时按从旧到新的顺序补进去，至少把内容和排序保住。
-const libraryBackup = JSON.parse(await evalJs('window.api.library.get().then(l => JSON.stringify(l))'))
+const isIsolatedPage = (target) => target?.url === rendererUrl && target.userData === profile
+const target = await waitFor(
+  `window.api?.info().then(({ userData }) => ({ url: location.href.split('#')[0], userData }))`,
+  isIsolatedPage,
+  8000
+)
+if (!isIsolatedPage(target)) throw new Error('自检页面或数据目录与独立实例不匹配，已停止')
+if ((await evalJs('window.api.sources.list().then(sources => sources.length)')) !== 0) {
+  throw new Error('独立实例中已存在配置源，已停止自检')
+}
+
+const heldSubscriptions = new Map()
+const stub = createStub((key, json) => {
+  const reply = (siteKey = key) => json({
+    sites: [{ key: siteKey, name: siteKey, type: 3, api: `${BASE}/api.php/provide/vod` }]
+  })
+  const hold = heldSubscriptions.get(key)
+  if (hold) {
+    heldSubscriptions.delete(key)
+    hold(reply)
+  } else {
+    reply()
+  }
+})
+const { BASE, MEDIA, MEDIA_2, DEAD_MEDIA, POSTER_1, POSTER_2 } = fixtureUrls(await listen(stub, 0))
+const DETAIL_URL = `${BASE}/detail/1`
+const samplePath = join(runDir, 'selftest-config.json')
+const sample = await readFile(new URL('../samples/selftest-config.json', import.meta.url), 'utf8')
+await writeFile(samplePath, sample.replaceAll(new URL(DEFAULT_BASE).host, new URL(BASE).host))
+await evalJs(`window.api.settings.set(${JSON.stringify({
+  danmaku: { apiBase: `${BASE}/danmaku` },
+  filterHlsAds: false
+})})`)
 
 console.log('\n[1/14] 六个核心路由都能渲染出标题')
 for (const [hash, title] of [
@@ -171,11 +203,8 @@ for (const [hash, title] of [
 }
 
 console.log('\n[2/13] 添加本地自检配置并同步')
-for (const sid of JSON.parse(await evalJs('window.api.sources.list().then(l => JSON.stringify(l.map(s => s.id)))'))) {
-  await evalJs(`window.api.sources.remove(${JSON.stringify(sid)})`)
-}
 const added = await evalJs(
-  `window.api.sources.add({ name: '本地自检', url: ${JSON.stringify(new URL('../samples/selftest-config.json', import.meta.url).pathname.slice(1))}, kind: 'file' }).then(s => JSON.stringify(s))`
+  `window.api.sources.add({ name: '本地自检', url: ${JSON.stringify(samplePath)}, kind: 'file' }).then(s => JSON.stringify(s))`
 )
 const sourceId = JSON.parse(added).id
 const synced = JSON.parse(
@@ -188,13 +217,10 @@ check('解析出 8 个站点', synced.siteCount, 8)
 check('解析出 2 个直播源', synced.liveCount, 2)
 check('解析出 1 个解析接口', synced.parseCount, 1)
 
-// 配置源是在渲染进程背后换掉的（上面直接调的 window.api.sources.*），
-// 不刷新的话渲染进程里还留着上一套 categories / live，
-// 后面的界面断言就会拿旧数据去比 —— 表现成「自检第一次跑必挂，第二次才过」。
-// （第一次跑时应用配的是真实源，第二次跑时已经是桩源了，所以第二次反而对得上。）
+// 通过 IPC 添加桩源后，刷新页面让渲染进程重新读取订阅和站点。
 pageErrors.length = 0
 await send('Page.reload')
-await new Promise((r) => setTimeout(r, 3500))
+await waitFor("!!document.querySelector('.topbar')", (v) => v === true, 8000)
 
 console.log('\n[3/13] 站点类型归一化')
 const sites = JSON.parse(
@@ -358,6 +384,20 @@ await waitFor("document.querySelectorAll('.episode').length", (v) => v >= 3)
 check('详情页渲染色集按钮', await evalJs("document.querySelectorAll('.episode').length"), 3)
 check('详情页有线路切换', await evalJs("document.querySelectorAll('.section .chip').length"), 2)
 
+// 两个结果独立完成，记录短暂显示的 Toast 以便同时检查数量和重复提示。
+await evalJs(`(() => {
+  const texts = window.selftestPlaybackToasts = []
+  const observer = new MutationObserver((records) => {
+    for (const { addedNodes } of records) {
+      for (const node of addedNodes) {
+        const text = node.querySelector?.('.toast-text')?.textContent ?? ''
+        if (text) texts.push(text)
+      }
+    }
+  })
+  observer.observe(document.querySelector('.toast-wrap'), { childList: true })
+  window.stopSelftestPlaybackToasts = () => observer.disconnect()
+})()`)
 await evalJs("location.hash = '#/play/self_cms_base/1/0/0'")
 await waitFor("document.querySelectorAll('.player-stage video').length", (v) => v >= 1, 15000)
 check('播放器已挂到页面上', await evalJs("document.querySelectorAll('.art-video-player').length"), 1)
@@ -389,6 +429,33 @@ check(
   await evalJs("document.querySelectorAll('.chip-source.active').length"),
   1
 )
+const playbackToasts = `window.selftestPlaybackToasts.filter(text => /^已(?:加载 \\d+ 条弹幕|过滤 \\d+ 段广告)$/.test(text)).sort()`
+const firstToasts = ['已加载 6500 条弹幕', '已过滤 1 段广告']
+check('超过 6000 条弹幕完整装载并提示实际数量', await waitFor(
+  playbackToasts, (texts) => firstToasts.every((text) => texts.includes(text)), 25000
+), firstToasts)
+const danmakuButtonText = `Array.from(document.querySelectorAll('.player-bar button'), b => b.textContent.trim())
+  .find(text => text.startsWith('弹幕'))`
+check('弹幕按钮在匹配完成后只显示弹幕', await waitFor(danmakuButtonText, (text) => text === '弹幕', 2000), '弹幕')
+check('点播开始时有弹幕匹配提示', await evalJs("window.selftestPlaybackToasts.includes('正在匹配本集弹幕…')"), true)
+await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
+check('下一集复用相同播放地址时提示本集结果', await waitFor(
+  playbackToasts, (texts) => texts.includes('已加载 3 条弹幕') && texts.filter((text) => text === firstToasts[1]).length >= 2, 25000
+), [...firstToasts, '已加载 3 条弹幕', '已过滤 1 段广告'].sort())
+await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
+check('本集没有弹幕时仍有结果提示', await waitFor(
+  "window.selftestPlaybackToasts.includes('本集未匹配到弹幕')", (value) => value === true, 25000
+), true)
+await evalJs('window.stopSelftestPlaybackToasts()')
+
+const enteredFullscreen = await evalJs("document.querySelector('.art-video-player').requestFullscreen().then(() => true)", true)
+check('原生全屏时 Toast 显示在播放器上方', enteredFullscreen === true && await waitFor(`(() => {
+  const toast = document.fullscreenElement?.querySelector('.toast')
+  if (!toast) return false
+  const { x, y, width, height } = toast.getBoundingClientRect()
+  return toast.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+})()`, (value) => value === true, 5000), true)
+if (enteredFullscreen === true) await evalJs('document.exitFullscreen()')
 
 check(
   '搜索 / 详情 / 播放全程没有 JS 异常',
@@ -742,8 +809,9 @@ check('单选模式下返回 1 个首页推荐板块', homeSections.length, 1)
 check('来自配置的内容位标成 config', homeSections[0]?.origin, 'config')
 check('按站点 key 找得到源并拉到内容', homeSections[0]?.siteKey === 'self_cms_base' && homeSections[0]?.n > 0, true)
 
-// 界面：首页内容位采用平铺海报网格（.poster-grid）
+// 通过 IPC 修改首页来源后，重载页面以更新渲染进程的设置快照。
 await goto('#/')
+await send('Page.reload')
 await waitFor("document.querySelectorAll('.poster-grid .vod-card').length", (v) => v >= 1, 10000)
 const homeDom = JSON.parse(
   await evalJs(
@@ -780,6 +848,7 @@ check('外部播放器不认的协议会被挡住', /不是受支持的协议/.t
 await goto('#/settings', '设置')
 await evalJs(`[...document.querySelectorAll('.settings-tab')].find((t) => t.textContent.includes('播放与弹幕'))?.click()`)
 await sleep(300)
+check('播放设置页已移除 M3U8 广告过滤开关', await evalJs("document.querySelector('.setting-row [title=\"M3U8 广告过滤\"]') === null"), true)
 const playerDom = JSON.parse(
   await evalJs(
     `(() => {
@@ -822,7 +891,7 @@ const spiderTests = JSON.parse(
   ]).then(r => JSON.stringify(r))`)
 )
 check('Wogg 模板连通测试通过', spiderTests[0]?.ok, true)
-check('FishCloud 坏主域名(503)自动切换备用域名成功', spiderTests[1]?.ok && /127\.0\.0\.1:8899/.test(spiderTests[1]?.message ?? ''), true)
+check('FishCloud 坏主域名(503)自动切换备用域名成功', spiderTests[1]?.ok && spiderTests[1]?.message?.includes(new URL(BASE).host), true)
 
 const spiderSearch = JSON.parse(
   await evalJs(
@@ -837,34 +906,136 @@ const woggDetail = JSON.parse(
 check('Wogg 详情抓取片名正确', woggDetail.vod_name, '自检玩偶4K影片')
 check('Wogg 详情识别夸克分享链接（未登录时产生提示或已登录出线路）', (woggDetail.lines?.length ?? 0) + (woggDetail.netdiskNotices?.length ?? 0) >= 1, true)
 
-// 把使用者原本的收藏与观看记录放回去。放在最后是因为 [10/13] 也会开播放页、
-// 也会往历史里写一条。
-await evalJs('window.api.library.clearFavorites()')
-await evalJs('window.api.library.clearHistory()')
-for (const f of [...(libraryBackup.favorites ?? [])].reverse()) {
-  await evalJs(`window.api.library.toggleFavorite(${JSON.stringify(f)})`)
-}
-for (const g of [...(libraryBackup.history ?? [])].reverse()) {
-  for (const h of [...(g.items ?? [])].reverse()) {
-    await evalJs(`window.api.library.record(${JSON.stringify(h)})`)
-  }
-}
-const restored = JSON.parse(
-  await evalJs(
-    'window.api.library.get().then(l => JSON.stringify({ fav: l.favorites.length, hist: l.history.length, histItems: l.history.reduce((n, g) => n + g.items.length, 0) }))'
-  )
+console.log('\n订阅同步并发回归')
+const sourceCall = (method, ...args) => evalJs(
+  `window.api.sources.${method}(${args.map((arg) => JSON.stringify(arg)).join(', ')})`
 )
-const before = {
-  fav: (libraryBackup.favorites ?? []).length,
-  items: (libraryBackup.history ?? []).reduce((n, g) => n + (g.items?.length ?? 0), 0)
+const sourceUrl = (key) => `${BASE}/subscriptions/${key}`
+const addSubscription = (key) => sourceCall('add', { name: key, url: sourceUrl(key) })
+const findSubscription = async (id) => (await sourceCall('list')).find((source) => source.id === id)
+const subscriptionSites = async (id) => (await evalJs('window.api.sites.list()'))
+  .filter((site) => site.sourceId === id)
+  .map(({ key, sourceName }) => ({ key, sourceName }))
+
+// 确认主进程已发出请求后再执行用户操作，最后由用例控制响应完成的顺序。
+function holdSubscription(key) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      heldSubscriptions.delete(key)
+      reject(new Error(`订阅同步请求未发出 ${key}`))
+    }, 8000)
+    heldSubscriptions.set(key, (reply) => {
+      clearTimeout(timer)
+      resolve(reply)
+    })
+  })
 }
-console.log(
-  `\n已还原你原本的收藏与观看记录：${restored.fav} 部收藏 / ${restored.histItems} 条历史` +
-    `（分组后 ${restored.hist} 组；原来 ${before.fav} / ${before.items}）`
-)
-if (restored.fav !== before.fav || restored.histItems !== before.items) {
-  console.log('  ⚠️ 还原后的条数和原来对不上，请检查')
+
+async function startSubscriptionSync(key, method, ...args) {
+  const arrived = holdSubscription(key)
+  const done = sourceCall(method, ...args)
+  const reply = await Promise.race([
+    arrived,
+    done.then(() => { throw new Error(`订阅同步提前结束 ${key}`) })
+  ])
+  return { done, reply }
 }
+
+const removed = await addSubscription('removed')
+const removedSync = await startSubscriptionSync('removed', 'sync', removed.id)
+const [, addedDuringSync] = await Promise.all([sourceCall('remove', removed.id), addSubscription('added')])
+removedSync.reply()
+check('删除中的同步结果被丢弃', await removedSync.done, null)
+check('删除的订阅和站点都未恢复', [await findSubscription(removed.id), await subscriptionSites(removed.id)], [null, []])
+check('同步期间新增的订阅仍然存在', (await findSubscription(addedDuringSync.id))?.name, 'added')
+
+const edited = await addSubscription('edited')
+const renamedSync = await startSubscriptionSync('edited', 'sync', edited.id)
+await sourceCall('update', edited.id, { name: '用户改名', url: edited.url })
+renamedSync.reply()
+check('同步保留用户改名', (await renamedSync.done)?.name, '用户改名')
+check('同步后的站点标注使用新名称', await subscriptionSites(edited.id), [{ key: 'edited', sourceName: '用户改名' }])
+
+const oldUrlSync = await startSubscriptionSync('edited', 'sync', edited.id)
+await sourceCall('update', edited.id, { url: sourceUrl('new-url') })
+oldUrlSync.reply('old-address')
+check('改地址后旧请求失效', await oldUrlSync.done, null)
+const afterEdit = await findSubscription(edited.id)
+check('改地址后清除旧地址的缓存和同步时间',
+  [afterEdit.url, afterEdit.siteCount, afterEdit.lastSync, afterEdit.raw, await subscriptionSites(edited.id)],
+  [sourceUrl('new-url'), 0, 0, null, []])
+await sourceCall('sync', edited.id)
+check('重新同步后加载新地址的站点', await subscriptionSites(edited.id), [{ key: 'new-url', sourceName: '用户改名' }])
+
+const disabledSync = await startSubscriptionSync('new-url', 'sync', edited.id)
+await sourceCall('update', edited.id, { enabled: false })
+disabledSync.reply('while-disabled')
+check('停用中的同步结果被丢弃', await disabledSync.done, null)
+check('订阅保持停用且站点隐藏', [(await findSubscription(edited.id))?.enabled, await subscriptionSites(edited.id)], [false, []])
+await sourceCall('update', edited.id, { enabled: true })
+check('重新启用后立即使用上次成功的配置', await subscriptionSites(edited.id), [{ key: 'new-url', sourceName: '用户改名' }])
+
+const toggledSync = await startSubscriptionSync('new-url', 'sync', edited.id)
+await sourceCall('update', edited.id, { enabled: false })
+await sourceCall('update', edited.id, { enabled: true })
+toggledSync.reply('before-toggle')
+check('停用再启用后，切换之前的请求仍然失效', await toggledSync.done, null)
+
+const olderSync = await startSubscriptionSync('new-url', 'sync', edited.id)
+const newerSync = await startSubscriptionSync('new-url', 'sync', edited.id)
+newerSync.reply('latest')
+await newerSync.done
+olderSync.reply('stale')
+check('较晚返回的旧请求无法覆盖更新的同步结果', await olderSync.done, null)
+check('站点来自最新一次同步', await subscriptionSites(edited.id), [{ key: 'latest', sourceName: '用户改名' }])
+
+const preset = await sourceCall('addPreset', presets[0].id)
+await sourceCall('update', preset.id, { name: '内置订阅自定义名称' })
+check('刷新内置预设时保留用户名称', (await sourceCall('sync', preset.id))?.name, '内置订阅自定义名称')
+
+for (const id of [sourceId, addedDuringSync.id, edited.id, preset.id]) await sourceCall('remove', id)
+const first = await addSubscription('batch-first')
+const disabled = await addSubscription('batch-disabled')
+const deleted = await addSubscription('batch-deleted')
+const batch = await startSubscriptionSync('batch-first', 'syncAll')
+await sourceCall('update', disabled.id, { enabled: false })
+await sourceCall('remove', deleted.id)
+batch.reply()
+check('批量同步跳过轮到前被停用或删除的订阅', (await batch.done).map((source) => source.id), [first.id])
+
+const last = await addSubscription('batch-last')
+await send('Page.reload')
+await goto('#/settings', '设置')
+const syncButton = `document.querySelector('.topbar button[title="重新拉取所有已启用的配置源"]')`
+const firstReply = holdSubscription('batch-first')
+const lastReply = holdSubscription('batch-last')
+await evalJs(`${syncButton}.click()`)
+const finishFirst = await firstReply
+finishFirst()
+const finishBatch = await lastReply
+const sourceSwitch = `[...document.querySelectorAll('.list-row')].find(row => row.querySelector('.list-row-sub')?.title === ${JSON.stringify(first.url)})?.querySelector('button.switch')`
+const switchState = `${sourceSwitch}?.getAttribute('aria-pressed')`
+await evalJs(`${sourceSwitch}?.click()`)
+check('批量同步期间可以在设置页停用已完成的订阅', await waitFor(switchState, (v) => v === 'false', 5000), 'false')
+finishBatch()
+check('批量同步结束后设置页保留停用状态', await waitFor(
+  `${syncButton}.disabled ? null : ${switchState}`,
+  (v) => v === 'true' || v === 'false'
+), 'false')
+
+const sourcesOnDisk = join(profile, 'sources.json')
+const expectedSources = [
+  { id: first.id, enabled: false }, { id: disabled.id, enabled: false }, { id: last.id, enabled: true }
+]
+const deadline = Date.now() + 3000
+let persistedSources
+do {
+  persistedSources = JSON.parse(await readFile(sourcesOnDisk, 'utf8'))
+    .map(({ id, enabled }) => ({ id, enabled }))
+  if (JSON.stringify(persistedSources) === JSON.stringify(expectedSources)) break
+  await sleep(50)
+} while (Date.now() < deadline)
+check('落盘的订阅列表保留最终操作', persistedSources, expectedSources)
 
 const failed = checks.filter((c) => !c.pass)
 console.log(`\n结果：${checks.length - failed.length}/${checks.length} 通过`)
@@ -872,4 +1043,4 @@ if (failed.length) console.log('失败项：' + failed.map((f) => f.name).join('
 
 ws.close()
 stub.close()
-process.exit(failed.length ? 1 : 0)
+process.exitCode = failed.length ? 1 : 0

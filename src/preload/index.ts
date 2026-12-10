@@ -50,7 +50,7 @@ const api = {
       patch: Partial<Pick<ConfigSource, 'name' | 'url' | 'enabled'>>
     ): Promise<ConfigSource> => ipcRenderer.invoke(IPC.sourcesUpdate, id, patch),
     remove: (id: string): Promise<void> => ipcRenderer.invoke(IPC.sourcesRemove, id),
-    sync: (id: string): Promise<ConfigSource> => ipcRenderer.invoke(IPC.sourcesSync, id),
+    sync: (id: string): Promise<ConfigSource | null> => ipcRenderer.invoke(IPC.sourcesSync, id),
     syncAll: (): Promise<ConfigSource[]> => ipcRenderer.invoke(IPC.sourcesSyncAll),
     pickFile: (): Promise<string | null> => ipcRenderer.invoke(IPC.sourcesPickFile),
     presets: (): Promise<SourcePresetInfo[]> => ipcRenderer.invoke(IPC.sourcesPresets),

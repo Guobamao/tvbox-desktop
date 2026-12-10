@@ -211,6 +211,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.sourcesSync, async (_e, id: string) => {
     const result = await syncSource(id)
+    if (!result) return null
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
@@ -218,6 +219,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.sourcesSyncAll, async () => {
     const result = await syncAll()
+    if (!result.length) return result
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()

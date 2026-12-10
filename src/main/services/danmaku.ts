@@ -13,7 +13,6 @@ import { getSettings } from './settings'
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-const MAX_DANMAKU = 6000
 const REQ_TIMEOUT = 10_000
 
 const SOURCE_LABEL: Record<DanmakuSource, string> = {
@@ -110,15 +109,7 @@ function mapBiliMode(raw: number): 0 | 1 | 2 {
 
 function finalizeDanmaku(items: DanmakuItem[]): DanmakuItem[] {
   const valid = items.filter((d) => d.text && Number.isFinite(d.time) && d.time >= 0)
-  valid.sort((a, b) => a.time - b.time)
-  if (valid.length <= MAX_DANMAKU) return valid
-  // 超长剧集按时间均匀抽样，避免渲染层过载
-  const step = valid.length / MAX_DANMAKU
-  const sampled: DanmakuItem[] = []
-  for (let i = 0; i < MAX_DANMAKU; i++) {
-    sampled.push(valid[Math.floor(i * step)])
-  }
-  return sampled
+  return valid.sort((a, b) => a.time - b.time)
 }
 
 function parseXmlDanmaku(xml: string): DanmakuItem[] {

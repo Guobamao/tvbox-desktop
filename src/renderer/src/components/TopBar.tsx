@@ -55,9 +55,11 @@ export function TopBar(): JSX.Element {
         {busy ? <span className="spin" /> : <Icon name="refresh" size={14} />} 同步配置
       </button>
 
-      <span className="tag tag-outline mono" title={`用户数据目录：${info?.userData ?? ''}`}>
-        v{info?.version ?? '1.0.1'}
-      </span>
+      {info ? (
+        <span className="tag tag-outline mono" title={`用户数据目录：${info.userData}`}>
+          v{info.version}
+        </span>
+      ) : null}
     </header>
   )
 }

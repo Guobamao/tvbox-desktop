@@ -247,13 +247,12 @@ export async function addPreset(id: string): Promise<ConfigSource> {
 }
 
 /** 同步本地内置预设文件时，用最新内置模板覆盖磁盘文件，避免版本升级后旧预设滞留 */
-export function refreshPresetFile(url: string): string | null {
+export function refreshPresetFile(url: string): void {
   const dir = join(app.getPath('userData'), 'presets')
   const norm = url.toLowerCase()
   const preset = SOURCE_PRESETS.find((p) => join(dir, `${p.id}.json`).toLowerCase() === norm)
-  if (!preset) return null
+  if (!preset) return
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${preset.id}.json`), JSON.stringify(preset.config, null, 2), 'utf8')
-  return preset.name
 }
 

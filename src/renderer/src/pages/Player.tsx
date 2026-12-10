@@ -14,9 +14,16 @@ import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
 import { detailKey, useApp } from '@/store/useApp'
-import { createArt, loadArtDanmaku } from '@/utils/artplayer'
+import { createArt, getHlsTimeCuts, loadArtDanmaku } from '@/utils/artplayer'
 import { formatBytes, formatClock } from '@/utils/format'
+import { toFilteredHlsTime, toOriginalHlsTime } from '@/utils/hlsAds'
 import { extractEpisodeNumber, isDirectMedia, isNetdiskUri, matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
+
+const PLAYBACK_TOAST_DURATION = 6000
+
+function originalPlayhead(art: Artplayer | null): number {
+  return toOriginalHlsTime(art?.currentTime || 0, getHlsTimeCuts(art))
+}
 
 export function Player(): JSX.Element {
   const params = useParams()
@@ -27,19 +34,26 @@ export function Player(): JSX.Element {
 
   const navigate = useNavigate()
   const location = useLocation()
+  const playbackPath = location.pathname
   const sites = useApp((s) => s.sites)
   const details = useApp((s) => s.details)
   const loadDetail = useApp((s) => s.loadDetail)
   const settings = useApp((s) => s.settings)
   const updateSettings = useApp((s) => s.updateSettings)
   const notify = useApp((s) => s.notify)
+  const dismiss = useApp((s) => s.dismiss)
   const recordHistory = useApp((s) => s.recordHistory)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
   /** 同一集播放失败时最多自动切一次线路，避免循环切线 */
   const autoSwitchedEpRef = useRef('')
-  const danmakuItemsRef = useRef<DanmakuItem[]>([])
+  const playbackRef = useRef<{
+    path: string
+    adToastShown: boolean
+    danmakuItems: DanmakuItem[]
+    pendingDanmakuToast: boolean
+  } | null>(null)
   const lockedAnimeRef = useRef<{
     vodKey: string
     animeId: string
@@ -125,6 +139,10 @@ export function Player(): JSX.Element {
   // https://play.xluuss.com/play/nelOoxJd 这种）。这种地址直接丢给 Artplayer 只会报错，
   // 所以先让主进程解析一遍：它通常自己读一遍那个页面就能拿到 m3u8，读不出来才问解析接口。
   useEffect(() => {
+    if (playbackRef.current?.path !== playbackPath) {
+      playbackRef.current = { path: playbackPath, adToastShown: false, danmakuItems: [], pendingDanmakuToast: false }
+    }
+    const playback = playbackRef.current
     const el = containerRef.current
     if (!el || !episode) return
     el.innerHTML = ''
@@ -152,7 +170,7 @@ export function Player(): JSX.Element {
         if (!nextLine?.episodes.length) continue
         autoSwitchedEpRef.current = epKey
         const matched = matchEpisodeIndex(nextLine.episodes, episode.name, epIndex)
-        const curSec = Math.floor(artRef.current?.currentTime || 0)
+        const curSec = Math.floor(originalPlayhead(artRef.current))
         notify(`当前线路播放失败，已自动切换至「${nextLine.name}」`, 'warn')
         navigate(
           `/play/${encodeURIComponent(siteKey)}/${encodeURIComponent(vodId)}/${nextIdx}/${matched.index}`,
@@ -166,7 +184,7 @@ export function Player(): JSX.Element {
     // 计算本集起播续播秒数：优先取切线传入的 resumeAt，其次取历史记录中本集的保存进度
     const stateResumeAt = Number((location.state as { resumeAt?: number } | null)?.resumeAt ?? 0)
     let pendingResumeSec = Number.isFinite(stateResumeAt) && stateResumeAt > 1 ? Math.floor(stateResumeAt) : 0
-    const fromLineSwitch = pendingResumeSec > 0
+    let explicitResume = pendingResumeSec > 0
     if (!pendingResumeSec) {
       const curEpNum = extractEpisodeNumber(episode.name)
       for (const g of useApp.getState().history) {
@@ -186,7 +204,7 @@ export function Player(): JSX.Element {
 
     const save = (force = false): void => {
       if (!art) return
-      const curPos = Math.floor(art.currentTime || 0)
+      const curPos = Math.floor(originalPlayhead(art))
       // 尚未完成自动续播跳转时，不以 0 秒覆盖历史进度
       if (pendingResumeSec > 0 && !resumedOnce && curPos === 0) return
       const now = Date.now()
@@ -202,11 +220,18 @@ export function Player(): JSX.Element {
         epIndex,
         epName: episode.name,
         position: curPos,
-        duration: Number.isFinite(art.duration) ? Math.floor(art.duration) : 0
+        duration: Number.isFinite(art.duration) ? Math.floor(toOriginalHlsTime(art.duration, getHlsTimeCuts(art))) : 0
       })
     }
 
     const mount = (url: string, subtitles?: SubtitleTrack[], fallbackTranscodeUrl?: string): void => {
+      if (art) {
+        if (resumedOnce || pendingResumeSec <= 0) {
+          pendingResumeSec = originalPlayhead(art)
+          explicitResume = pendingResumeSec > 0
+        }
+        resumedOnce = false
+      }
       el.innerHTML = ''
       art?.destroy(false)
       const fallbackToTranscode = (reason: string): boolean => {
@@ -223,10 +248,20 @@ export function Player(): JSX.Element {
         url,
         referer,
         accent: settings?.accent,
+        onHlsAdsFiltered: (count) => {
+          if (!alive || playback.adToastShown) return
+          playback.adToastShown = true
+          notify(`已过滤 ${count} 段广告`, 'success', PLAYBACK_TOAST_DURATION)
+        },
         subtitles,
         danmaku: {
-          items: danmakuItemsRef.current,
+          items: playback.danmakuItems,
           settings: danmakuSettingsRef.current,
+          onLoaded: (count) => {
+            if (!alive || !playback.pendingDanmakuToast || count === 0) return
+            playback.pendingDanmakuToast = false
+            notify(`已加载 ${count} 条弹幕`, 'success', PLAYBACK_TOAST_DURATION)
+          },
           onSettingsChange: (patch) => {
             const next = { ...danmakuSettingsRef.current, ...patch }
             danmakuSettingsRef.current = next
@@ -255,12 +290,13 @@ export function Player(): JSX.Element {
       const applyResume = (): void => {
         if (!alive || !art || artRef.current !== art || resumedOnce || pendingResumeSec <= 0) return
         const dur = Number.isFinite(art.duration) ? art.duration : 0
-        if (!fromLineSwitch && dur > 0 && pendingResumeSec >= dur - 10) {
+        const resumeAt = toFilteredHlsTime(pendingResumeSec, getHlsTimeCuts(art))
+        if (!explicitResume && dur > 0 && resumeAt >= dur - 10) {
           resumedOnce = true
           return
         }
         resumedOnce = true
-        const target = dur > 0 ? Math.min(pendingResumeSec, Math.max(0, dur - 2)) : pendingResumeSec
+        const target = dur > 0 ? Math.min(resumeAt, Math.max(0, dur - 2)) : resumeAt
         if (target > 0) {
           art.currentTime = target
           art.notice.show = `已续播至 ${formatClock(target)}`
@@ -346,10 +382,13 @@ export function Player(): JSX.Element {
       art?.destroy(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [episode?.url, referer, settings?.accent])
+  }, [playbackPath, episode?.url, referer, settings?.accent])
 
-  const applyDanmakuResult = useCallback((res: DanmakuLoadResult): void => {
-    danmakuItemsRef.current = res.items
+  const applyDanmakuResult = useCallback((res: DanmakuLoadResult, automatic = false): void => {
+    const playback = playbackRef.current
+    if (playback?.path !== playbackPath) return
+    playback.danmakuItems = res.items
+    playback.pendingDanmakuToast = automatic && res.ok && res.items.length > 0
     loadArtDanmaku(artRef.current, res.items)
     const label = [res.title, res.episodeTitle].filter(Boolean).join(' · ')
     setDmInfo({
@@ -358,17 +397,21 @@ export function Player(): JSX.Element {
       label,
       error: res.ok ? undefined : res.error
     })
-  }, [])
+  }, [playbackPath])
 
   // 后台异步自动匹配当前集弹幕，不阻塞视频起播
   useEffect(() => {
     const title = detail?.vod_name?.trim()
-    if (!title || !episode?.url) return
+    const playback = playbackRef.current
+    if (!title || !episode?.url || !playback) return
     let alive = true
-    danmakuItemsRef.current = []
-    loadArtDanmaku(artRef.current, [])
+    const empty: DanmakuItem[] = []
+    playback.danmakuItems = empty
+    playback.pendingDanmakuToast = false
+    loadArtDanmaku(artRef.current, empty)
     setDmLoading(true)
     setDmInfo({ count: 0, source: '', label: '' })
+    const matchingToast = notify('正在匹配本集弹幕…', 'info', PLAYBACK_TOAST_DURATION)
 
     const curVodKey = detailKey(siteKey, vodId)
     const locked = lockedAnimeRef.current?.vodKey === curVodKey ? lockedAnimeRef.current : null
@@ -382,20 +425,29 @@ export function Player(): JSX.Element {
         source: locked?.source
       })
       .then((res) => {
-        if (!alive) return
-        applyDanmakuResult(res)
+        if (!alive || playback.danmakuItems !== empty) return
+        applyDanmakuResult(res, true)
+        if (!res.ok || res.items.length === 0) {
+          notify('本集未匹配到弹幕', 'info', PLAYBACK_TOAST_DURATION)
+        }
       })
       .catch(() => {
-        if (alive) setDmInfo({ count: 0, source: '', label: '', error: '弹幕匹配失败' })
+        if (alive && playback.danmakuItems === empty) {
+          setDmInfo({ count: 0, source: '', label: '', error: '弹幕匹配失败' })
+          notify('弹幕匹配失败', 'warn', PLAYBACK_TOAST_DURATION)
+        }
       })
       .finally(() => {
-        if (alive) setDmLoading(false)
+        if (!alive) return
+        dismiss(matchingToast)
+        setDmLoading(false)
       })
 
     return () => {
       alive = false
+      dismiss(matchingToast)
     }
-  }, [detail?.vod_name, episode?.url, episode?.name, epIndex, siteKey, vodId, applyDanmakuResult])
+  }, [detail?.vod_name, episode?.url, episode?.name, epIndex, siteKey, vodId, applyDanmakuResult, notify, dismiss])
 
   const runDmSearch = useCallback(async (kw: string): Promise<void> => {
     const q = kw.trim()
@@ -663,7 +715,7 @@ export function Player(): JSX.Element {
               onClick={openDmModal}
             >
               {dmLoading ? <span className="spin" /> : null}
-              弹幕{dmLoading ? '匹配中…' : dmInfo.count > 0 ? ` (${dmInfo.count})` : ''}
+              弹幕{dmLoading ? '匹配中…' : ''}
             </button>
             <button type="button" className="btn btn-sm" onClick={() => void openExternal()}>
               <Icon name="external" size={13} /> 外部播放器
@@ -790,7 +842,7 @@ export function Player(): JSX.Element {
                     title={`切换到「${l.name}」`}
                     onClick={() => {
                       const matched = matchEpisodeIndex(l.episodes, episode.name, epIndex)
-                      const curSec = Math.floor(artRef.current?.currentTime || 0)
+                      const curSec = Math.floor(originalPlayhead(artRef.current))
                       if (!matched.matched) {
                         const targetName = l.episodes[matched.index]?.name || `第 ${matched.index + 1} 集`
                         notify(`目标线路未找到同集，已切至 ${targetName}`, 'info')

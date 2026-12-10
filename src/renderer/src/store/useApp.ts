@@ -415,11 +415,13 @@ interface AppState {
   clearHistory: () => Promise<void>
   /** 拉首页内容位；force=true 时连主进程的 10 分钟缓存一起绕过 */
   loadHome: (force?: boolean) => Promise<void>
-  notify: (text: string, kind?: Toast['kind']) => void
+  notify: (text: string, kind?: Toast['kind'], duration?: number) => number
   dismiss: (id: number) => void
 }
 
 let toastSeq = 0
+let sourceRefreshSeq = 0
+let siteRefreshSeq = 0
 
 let netdiskBootChecked = false
 
@@ -490,11 +492,15 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async refreshSources() {
-    set({ sources: await window.api.sources.list() })
+    const seq = ++sourceRefreshSeq
+    const sources = await window.api.sources.list()
+    if (seq === sourceRefreshSeq) set({ sources })
   },
 
   async refreshSites() {
-    set({ sites: await window.api.sites.list(), ...staleCatalog() })
+    const seq = ++siteRefreshSeq
+    const sites = await window.api.sites.list()
+    if (seq === siteRefreshSeq) set({ sites, ...staleCatalog() })
   },
 
   async refreshAll() {
@@ -512,15 +518,14 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async syncSource(id) {
+    if (get().syncing[id]) return
     set((s) => ({ syncing: { ...s.syncing, [id]: true } }))
     try {
       const updated = await window.api.sources.sync(id)
-      set((s) => ({
-        sources: s.sources.map((x) => (x.id === id ? updated : x))
-      }))
+      if (!updated) return
+      await get().refreshAll()
       if (updated.error) get().notify(`「${updated.name}」同步失败：${updated.error}`, 'danger')
       else get().notify(`「${updated.name}」同步完成，${updated.siteCount} 个站点`, 'success')
-      await get().refreshSites()
     } catch (err) {
       get().notify((err as Error).message, 'danger')
     } finally {
@@ -533,6 +538,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async syncAll() {
+    if (Object.keys(get().syncing).length) return
     const ids = get().sources.filter((s) => s.enabled).map((s) => s.id)
     if (!ids.length) {
       get().notify('没有已启用的配置源', 'warn')
@@ -541,17 +547,19 @@ export const useApp = create<AppState>((set, get) => ({
     set({ syncing: Object.fromEntries(ids.map((id) => [id, true])) })
     try {
       const results = await window.api.sources.syncAll()
-      set((s) => ({
-        sources: s.sources.map((x) => results.find((r) => r.id === x.id) ?? x)
-      }))
+      if (!results.length) return
+      await get().refreshAll()
       const failed = results.filter((r) => r.error)
       if (failed.length) get().notify(`${results.length - failed.length} 个成功，${failed.length} 个失败`, 'warn')
       else get().notify(`已同步 ${results.length} 个配置源`, 'success')
-      await get().refreshSites()
     } catch (err) {
       get().notify((err as Error).message, 'danger')
     } finally {
-      set({ syncing: {} })
+      set((s) => {
+        const next = { ...s.syncing }
+        for (const id of ids) delete next[id]
+        return { syncing: next }
+      })
     }
   },
 
@@ -819,10 +827,11 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  notify(text, kind = 'info') {
+  notify(text, kind = 'info', duration = kind === 'danger' ? 6000 : 3000) {
     const id = ++toastSeq
     set((s) => ({ toasts: [...s.toasts, { id, kind, text }] }))
-    setTimeout(() => get().dismiss(id), kind === 'danger' ? 6000 : 3000)
+    setTimeout(() => get().dismiss(id), duration)
+    return id
   },
 
   dismiss(id) {

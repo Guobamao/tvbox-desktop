@@ -1,6 +1,6 @@
 # TVBox Desktop
 
-[![Version](https://img.shields.io/badge/version-v1.0.1-2563EB)](#)
+[![Version](https://img.shields.io/badge/version-v1.0.2-2563EB)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/hgtuj5688/tvbox-desktop?color=16A34A)](LICENSE)
 
 纯白极简的 Windows 桌面影视聚合客户端。兼容 TVBox 配置订阅与原生 4K 网盘蜘蛛源，主打开箱即用的桌面交互、原画直连与内置弹幕。
@@ -27,14 +27,17 @@
   - 内嵌播放优先拉取 **4K 原画流**（通过本地 HTTP 代理透传请求头），解码不兼容时自动降级官方转码流；同时支持一键唤起外部播放器（PotPlayer / mpv / VLC 等）。
 - **内置多平台弹幕与自定义 API**
   - 默认开启内置直连弹幕，支持 **腾讯视频、B 站、爱奇艺**（含优酷兜底），无需额外配置即可加载。
+  - 按时间加载全部有效弹幕，播放页的弹幕按钮显示匹配状态，实际加载条数可在 Toast 和弹幕面板中查看。
   - 支持在设置页接入自定义 DandanPlay v2 / `danmu_api` 节点并一键测速。
 - **多协议影视源与聚合搜索**
   - 兼容标准 TVBox 订阅及扩展字段，支持原生网盘蜘蛛（`netdisk_spider`，多备用域名故障切换）、外置 JS 热重载规则（`js_spider`，`data/spiders/*.js`）、远程 T4 协议（`t4`）、苹果 CMS（`cms`/`api`）及网页规则站（`html`）。
-  - 并发聚合搜索，自动同名合并、单站择优、过滤解说类二创，返回搜索页自动恢复筛选条件与滚动位置。
+  - 同步期间可修改、停用或删除订阅。重新启用时可恢复上次成功同步的站点。
+  - 并发聚合搜索，自动同名合并、单站择优，返回搜索页自动恢复筛选条件与滚动位置。
 - **首页与分类浏览合一**
   - 顶部一键切换当前首页数据源与原始分类标签，上方展示「继续观看」，下方推荐内容平铺换行，滚动自动加载下一页。
 - **增强内嵌播放器**
   - 基于 ArtPlayer + hls.js，提供实时分辨率与下载速率 HUD、多档音量增强（前置增益 + 防爆音限幅器，解决 5.1 电影响度偏小）、右侧线路与选集栏、跨线路同集智能匹配、自动续播下一集；切线与选集不污染返回历史栈。
+  - 自动过滤已识别的 M3U8 点播广告。兼容的播放列表会扣除广告时长，需要保留原时间轴的流会跳过对应分片。过滤结果在播放页和全屏状态下均可通过 Toast 查看。
 - **电视直播与线路体检**
   - 支持 `m3u` / `txt` 直播源按频道名合并为多线路卡片，支持 `huya://` / `douyin://` 房间号实时换流。
   - 后台 4KB 轻量探活，默认隐藏全失效频道，播放中断自动切换下一可用线路。
@@ -70,8 +73,8 @@
 
 | 安装包 | 说明 |
 | --- | --- |
-| `TVBox Desktop-1.0.1-x64.exe` | **安装版（推荐）**：向导安装，自动创建桌面与开始菜单快捷方式，支持系统卸载 |
-| `TVBox Desktop-1.0.1-x64.zip` | **免安装版**：解压到任意有写入权限的目录，运行 `TVBox Desktop.exe` 即可 |
+| `TVBox Desktop-1.0.2-x64.exe` | **安装版（推荐）**，向导安装，自动创建桌面与开始菜单快捷方式，支持系统卸载 |
+| `TVBox Desktop-1.0.2-x64.zip` | **免安装版**，解压到有写入权限的目录后运行 `TVBox Desktop.exe` |
 
 > **注意**：
 > 1. 请勿安装到 `C:\Program Files` 等需要管理员权限的只读目录，否则同级 `data/` 无法写入（会自动退回 `%APPDATA%\tvbox-desktop\`）。
@@ -89,7 +92,7 @@
 
 ## 开发与构建
 
-需要 Node.js 20+ 与 npm。
+需要 Node.js 22.12 或更新版本与 npm。
 
 ```bash
 npm install          # 安装依赖（postinstall 会按需补下 Electron 二进制）
@@ -112,7 +115,8 @@ node node_modules/electron/install.js
 | `npm run typecheck` | 运行主进程与渲染进程双工程 TypeScript 检查 |
 | `npm run build` | 构建 `out/`（主进程 / preload / 渲染进程） |
 | `npm run build:win` | 构建并通过 `electron-builder` 打包 NSIS 安装包与免安装 zip 到 `release/` |
-| `npm run selftest` | 启动本地桩服务并通过 CDP 执行端到端自检（需先运行 `npm run dev:debug`） |
+| `npm run selftest` | 构建并启动独立的 Electron 实例执行端到端自检，使用临时数据目录，结束后自动清理 |
+| `npm run test:hls-ads` | 运行 M3U8 广告识别、播放列表改写与时间换算测试 |
 
 Windows 打包如遇 `nsis` / `7zip` 下载缓慢，可先设置镜像：
 

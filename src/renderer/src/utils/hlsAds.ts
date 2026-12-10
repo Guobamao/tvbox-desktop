@@ -1,0 +1,269 @@
+import type {
+  HlsConfig,
+  LoaderCallbacks,
+  LoaderConfiguration,
+  LoaderContext,
+  PlaylistLoaderContext
+} from 'hls.js'
+
+const DISCONTINUITY = '#EXT-X-DISCONTINUITY'
+const GAP = '#EXT-X-GAP'
+const AD_PATH = /\/(?:ads?|adjump|adverts?|advertisements?)(?:[/_.-]|$)/i
+const FFZY_AD_DURATIONS = [4.866667, 3.333333, 5.6, 2.866667, 2.966667]
+const FFZY_AD_PREFIX_SHA256 = '69dfdfadca92d581135a1826c66006d4c7a2724ae14029f46f32adfc1bc8deb0'
+const AD_PREFIX_BYTES = 64 * 1024
+const TIME_SENSITIVE_TAG = /^#EXT-X-(?:KEY|MAP|BYTERANGE|GAP|PART|SKIP|PRELOAD-HINT|PROGRAM-DATE-TIME|DATERANGE|START|DISCONTINUITY-SEQUENCE|SESSION-KEY|I-FRAMES-ONLY)(?::|$)/
+
+interface Segment {
+  uri: string
+  uriLine: number
+  durationLine: number
+  duration: number
+  gap: boolean
+}
+
+interface Group {
+  segments: Segment[]
+  duration: number
+  discontinuityLine: number
+}
+
+export interface HlsTimeCut {
+  start: number
+  end: number
+}
+
+interface FilteredPlaylist {
+  playlist: string
+  cuts: HlsTimeCut[]
+  adCount: number
+}
+
+/** 旧历史和未过滤的线路使用源时间。区间内的续播点对齐到下一段正片。 */
+export function toFilteredHlsTime(time: number, cuts: readonly HlsTimeCut[]): number {
+  let removed = 0
+  for (const { start, end } of cuts) {
+    if (time < start) break
+    if (time < end) return start - removed
+    removed += end - start
+  }
+  return time - removed
+}
+
+export function toOriginalHlsTime(time: number, cuts: readonly HlsTimeCut[]): number {
+  for (const { start, end } of cuts) {
+    if (time < start) break
+    time += end - start
+  }
+  return time
+}
+
+function readGroups(lines: string[]): Group[] | null {
+  if (lines[0]?.trim() !== '#EXTM3U' || !lines.some((line) => line.trim() === '#EXT-X-ENDLIST')) {
+    return null
+  }
+  let group: Group = { segments: [], duration: 0, discontinuityLine: -1 }
+  const groups = [group]
+  let duration: number | undefined
+  let durationLine = -1
+  let gap = false
+  for (const [uriLine, raw] of lines.entries()) {
+    const line = raw.trim()
+    if (line === DISCONTINUITY) {
+      if (duration !== undefined || gap) return null
+      group = { segments: [], duration: 0, discontinuityLine: uriLine }
+      groups.push(group)
+    } else if (line.startsWith('#EXTINF:')) {
+      if (duration !== undefined) return null
+      duration = Number(line.slice(8).split(',', 1)[0])
+      if (!Number.isFinite(duration) || duration <= 0) return null
+      durationLine = uriLine
+    } else if (line === GAP) {
+      gap = true
+    } else if (line && !line.startsWith('#')) {
+      if (duration === undefined) return null
+      group.segments.push({ uri: line, uriLine, durationLine, duration, gap })
+      group.duration += duration
+      duration = undefined
+      gap = false
+    }
+  }
+  return duration === undefined && !gap ? groups : null
+}
+
+function resolveSegment(uri: string, baseUrl: string): URL | undefined {
+  try {
+    const url = new URL(uri, baseUrl)
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url
+  } catch {
+    return undefined
+  }
+}
+
+function upstreamUrl(url: URL): URL {
+  if (url.hostname === '127.0.0.1' && /^\/hls\/[0-9a-f]{40}\/item$/.test(url.pathname)) {
+    const upstream = url.searchParams.get('u')
+    if (upstream) return resolveSegment(upstream, url.href) ?? url
+  }
+  return url
+}
+
+async function hasKnownAdPrefix(url: URL, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      headers: { Range: 'bytes=0-65535' },
+      signal
+    })
+    const reader = response.body?.getReader()
+    if (!reader) return false
+    try {
+      if (!response.ok) return false
+      const prefix = new Uint8Array(AD_PREFIX_BYTES)
+      let length = 0
+      while (length < prefix.length) {
+        const { done, value } = await reader.read()
+        if (done) return false
+        const chunk = value.subarray(0, prefix.length - length)
+        prefix.set(chunk, length)
+        length += chunk.length
+      }
+      const digest = await crypto.subtle.digest('SHA-256', prefix)
+      const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      return hex === FFZY_AD_PREFIX_SHA256
+    } finally {
+      void reader.cancel().catch(() => undefined)
+    }
+  } catch {
+    return false
+  }
+}
+
+export async function filterHlsPlaylist(
+  playlist: string,
+  baseUrl: string,
+  allowTrim: boolean,
+  signal?: AbortSignal
+): Promise<FilteredPlaylist> {
+  const lines = playlist.split(/\r?\n/)
+  const groups = readGroups(lines)
+  if (!groups || groups.length < 2) return { playlist, cuts: [], adCount: 0 }
+
+  const hasAdPath = ({ uri }: Segment): boolean => {
+    const url = resolveSegment(uri, baseUrl)
+    return url !== undefined && AD_PATH.test(upstreamUrl(url).pathname)
+  }
+  const ads = new Set<Group>()
+  let probeSignal: AbortSignal | undefined
+  for (let i = 0; i < groups.length - 1; i++) {
+    const { segments, duration } = groups[i]
+    const next = groups[i + 1]
+    if (!segments.some((segment) => !segment.gap) || !next.segments.some((segment) => !segment.gap)) continue
+    // 同一个目录名贯穿正片时，它不是区分广告段的依据。
+    let ad = segments.every(hasAdPath) && next.segments.some((segment) => !hasAdPath(segment))
+    if (!ad && i > 0 && duration <= 30 && groups[i - 1].duration >= 120 && next.duration >= 120 &&
+        segments.length === FFZY_AD_DURATIONS.length &&
+        segments.every((segment, index) => Math.abs(segment.duration - FFZY_AD_DURATIONS[index]) < 0.001)) {
+      // 非凡的广告分片和正片共用命名规则。时长只用于定位，前缀指纹才用于确认。
+      const first = resolveSegment(segments[0].uri, baseUrl)
+      if (first && upstreamUrl(first).hostname.endsWith('.feifei-play.com')) {
+        probeSignal ??= signal ? AbortSignal.any([signal, AbortSignal.timeout(3500)]) : AbortSignal.timeout(3500)
+        ad = await hasKnownAdPrefix(first, probeSignal)
+      }
+    }
+    if (ad) ads.add(groups[i])
+  }
+  if (!ads.size || signal?.aborted) return { playlist, cuts: [], adCount: 0 }
+  const newline = playlist.includes('\r\n') ? '\r\n' : '\n'
+
+  // 加密、字节范围和外部音轨等依赖原分片序号或时间。此时继续用 GAP 保持原时间轴。
+  if (!allowTrim || lines.some((line) => TIME_SENSITIVE_TAG.test(line.trim()))) {
+    const gaps = new Set<number>()
+    for (const group of ads) {
+      for (const segment of group.segments) if (!segment.gap) gaps.add(segment.uriLine)
+    }
+    return {
+      playlist: lines.map((line, index) => gaps.has(index) ? GAP + newline + line : line).join(newline),
+      cuts: [],
+      adCount: ads.size
+    }
+  }
+
+  const removed = new Set<number>()
+  const cuts: HlsTimeCut[] = []
+  let time = 0
+  let firstKeptLine = lines.length
+  for (const group of groups) {
+    if (ads.has(group)) {
+      cuts.push({ start: time, end: time + group.duration })
+      removed.add(group.discontinuityLine)
+      for (const segment of group.segments) {
+        removed.add(segment.durationLine)
+        removed.add(segment.uriLine)
+      }
+    } else {
+      firstKeptLine = Math.min(firstKeptLine, group.segments[0]?.uriLine ?? lines.length)
+    }
+    time += group.duration
+  }
+  // 保留接回正片处的 DISCONTINUITY，首个保留分片以前的空边界可以清掉。
+  const kept = lines.filter((line, index) =>
+    !removed.has(index) && (index >= firstKeptLine || line.trim() !== DISCONTINUITY)
+  )
+  return { playlist: kept.join(newline), cuts, adCount: ads.size }
+}
+
+export function createAdFilteringPlaylistLoader(
+  BaseLoader: HlsConfig['loader'],
+  allowTrim: boolean,
+  onResult: (cuts: readonly HlsTimeCut[], adCount: number) => void
+): HlsConfig['pLoader'] {
+  let canTrim = allowTrim
+  return class AdFilteringPlaylistLoader extends BaseLoader {
+    declare context: PlaylistLoaderContext | null
+    private filter?: AbortController
+
+    override load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void {
+      this.filter?.abort()
+      const { type } = context as PlaylistLoaderContext
+      if (type !== 'manifest' && type !== 'level') {
+        super.load(context, config, callbacks)
+        return
+      }
+      const filter = new AbortController()
+      this.filter = filter
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess(response, stats, loadedContext, networkDetails) {
+          const finish = (data: typeof response.data, cuts: readonly HlsTimeCut[] = [], adCount = 0): void => {
+            if (filter.signal.aborted) return
+            onResult(cuts, adCount)
+            callbacks.onSuccess({ ...response, data }, stats, loadedContext, networkDetails)
+          }
+          if (typeof response.data !== 'string') {
+            finish(response.data)
+            return
+          }
+          if (type === 'manifest') {
+            const variants = response.data.match(/^[ \t]*#EXT-X-STREAM-INF:/gm)?.length ?? 0
+            const hasAlternateTrack = /^[ \t]*#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|IMAGE-STREAM-INF|SESSION-KEY):/m.test(response.data)
+            canTrim = allowTrim && variants <= 1 && !hasAlternateTrack
+          }
+          void filterHlsPlaylist(response.data, response.url || context.url, canTrim, filter.signal).then(
+            ({ playlist, cuts, adCount }) => finish(playlist, cuts, adCount),
+            () => finish(response.data)
+          )
+        }
+      })
+    }
+
+    override abort(): void {
+      this.filter?.abort()
+      super.abort()
+    }
+
+    override destroy(): void {
+      this.filter?.abort()
+      super.destroy()
+    }
+  }
+}

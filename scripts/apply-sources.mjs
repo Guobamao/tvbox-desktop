@@ -66,6 +66,11 @@ const added = await evalJs(
 )
 console.log(`已添加配置源：${added.name}  ${added.url}`)
 const synced = await evalJs(`window.api.sources.sync(${JSON.stringify(added.id)})`)
+if (!synced) {
+  console.error('同步结果已失效，请重新同步当前配置源。')
+  ws.close()
+  process.exit(1)
+}
 console.log(
   `同步结果：${synced.error ? `失败（${synced.error}）` : '成功'}` +
     `  站点 ${synced.siteCount ?? '?'} · 直播 ${synced.liveCount ?? '?'} · 解析 ${synced.parseCount ?? '?'}` +

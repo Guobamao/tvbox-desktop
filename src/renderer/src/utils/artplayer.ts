@@ -3,7 +3,14 @@ import artplayerPluginDanmuku from 'artplayer-plugin-danmuku'
 import type { Option as DanmukuOption, Result as DanmukuPlugin } from 'artplayer-plugin-danmuku'
 import Hls from 'hls.js'
 import type { DanmakuItem, DanmakuSettings, SubtitleTrack } from '@shared/types'
+import { createAdFilteringPlaylistLoader, type HlsTimeCut } from '@/utils/hlsAds'
 import { isHls } from '@/utils/media'
+
+const hlsTimeCuts = new WeakMap<Artplayer, readonly HlsTimeCut[]>()
+
+export function getHlsTimeCuts(art: Artplayer | null): readonly HlsTimeCut[] {
+  return (art && hlsTimeCuts.get(art)) || []
+}
 
 /**
  * Artplayer 的构造被播放页（点播）和直播页共用，所以抽到这里。
@@ -21,7 +28,8 @@ function formatSpeed(bytesPerSec: number): string {
 function makeM3u8Loader(
   referer?: string,
   onSpeed?: (bytesPerSec: number) => void,
-  onNetworkFallback?: () => boolean
+  onNetworkFallback?: () => boolean,
+  adFilter?: { allowTrim: boolean; onFiltered?: (count: number) => void }
 ) {
   return function playM3u8(video: HTMLVideoElement, url: string, art: Artplayer): void {
     const host = art as Artplayer & { hls?: Hls }
@@ -29,8 +37,17 @@ function makeM3u8Loader(
       host.hls.destroy()
       host.hls = undefined
     }
+    hlsTimeCuts.delete(art)
     if (Hls.isSupported()) {
       const hls = new Hls({
+        ...(adFilter
+          ? {
+              pLoader: createAdFilteringPlaylistLoader(Hls.DefaultConfig.loader, adFilter.allowTrim, (cuts, count) => {
+                hlsTimeCuts.set(art, cuts)
+                if (count > 0) adFilter.onFiltered?.(count)
+              })
+            }
+          : {}),
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
         backBufferLength: 30,
@@ -136,10 +153,12 @@ export interface ArtOptions {
   onVideoNoFrame?: () => void
   /** HLS 遭 Chromium TLS/HTTP2/403 拦截时触发，返回 true 表示已接管回退 */
   onHlsNetworkFallback?: () => boolean
+  onHlsAdsFiltered?: (count: number) => void
   /** 点播弹幕展示配置（直播不传） */
   danmaku?: {
     items?: DanmakuItem[]
     settings: DanmakuSettings
+    onLoaded?: (count: number) => void
     onSettingsChange?: (patch: Partial<DanmakuSettings>) => void
   }
 }
@@ -226,7 +245,8 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
                 lastHlsSpeedAt = Date.now()
                 setSpeedText?.(bps)
               },
-              opts.onHlsNetworkFallback
+              opts.onHlsNetworkFallback,
+              opts.live ? undefined : { allowTrim: !firstSub, onFiltered: opts.onHlsAdsFiltered }
             )
           }
         }
@@ -432,25 +452,32 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     })
   }
 
-  // 同步用户在播放器内调整的弹幕开关与样式偏好到持久化设置
-  if (!opts.live && opts.danmaku?.onSettingsChange) {
-    const onChange = opts.danmaku.onSettingsChange
+  if (!opts.live && opts.danmaku) {
+    const { onLoaded, onSettingsChange: onChange } = opts.danmaku
     const bus = art as unknown as { on: (event: string, cb: (arg?: unknown) => void) => void }
-    bus.on('artplayerPluginDanmuku:hide', () => onChange({ enabled: false }))
-    bus.on('artplayerPluginDanmuku:show', () => onChange({ enabled: true }))
-    bus.on('artplayerPluginDanmuku:config', (raw) => {
-      const cfg = raw as DanmukuOption | undefined
-      if (!cfg) return
-      const patch: Partial<DanmakuSettings> = {}
-      if (typeof cfg.opacity === 'number') patch.opacity = Math.round(cfg.opacity * 100) / 100
-      if (typeof cfg.fontSize === 'number') patch.fontSize = Math.round(cfg.fontSize)
-      if (typeof cfg.speed === 'number') patch.speed = Math.round(cfg.speed)
-      if (typeof cfg.antiOverlap === 'boolean') patch.antiOverlap = cfg.antiOverlap
-      if (Array.isArray(cfg.modes)) patch.modes = cfg.modes
-      const area = marginToArea(cfg.margin)
-      if (area) patch.area = area
-      if (Object.keys(patch).length) onChange(patch)
-    })
+    if (onLoaded) {
+      bus.on('artplayerPluginDanmuku:loaded', (queue) => {
+        if (Array.isArray(queue)) onLoaded(queue.length)
+      })
+    }
+    // 同步用户在播放器内调整的弹幕开关与样式偏好到持久化设置
+    if (onChange) {
+      bus.on('artplayerPluginDanmuku:hide', () => onChange({ enabled: false }))
+      bus.on('artplayerPluginDanmuku:show', () => onChange({ enabled: true }))
+      bus.on('artplayerPluginDanmuku:config', (raw) => {
+        const cfg = raw as DanmukuOption | undefined
+        if (!cfg) return
+        const patch: Partial<DanmakuSettings> = {}
+        if (typeof cfg.opacity === 'number') patch.opacity = Math.round(cfg.opacity * 100) / 100
+        if (typeof cfg.fontSize === 'number') patch.fontSize = Math.round(cfg.fontSize)
+        if (typeof cfg.speed === 'number') patch.speed = Math.round(cfg.speed)
+        if (typeof cfg.antiOverlap === 'boolean') patch.antiOverlap = cfg.antiOverlap
+        if (Array.isArray(cfg.modes)) patch.modes = cfg.modes
+        const area = marginToArea(cfg.margin)
+        if (area) patch.area = area
+        if (Object.keys(patch).length) onChange(patch)
+      })
+    }
   }
   return art
 }
