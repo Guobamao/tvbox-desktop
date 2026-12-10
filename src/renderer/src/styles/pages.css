@@ -170,6 +170,11 @@
   word-break: break-word;
 }
 
+.toast-update {
+  align-items: center;
+  cursor: default;
+}
+
 /* ---------- 首页 ---------- */
 .hero {
   border: 1px solid var(--border);

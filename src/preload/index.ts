@@ -3,6 +3,8 @@ import { IPC } from '@shared/ipc'
 import type {
   AppInfo,
   AppSettings,
+  AppUpdateResult,
+  AvailableAppUpdate,
   CategoryBucket,
   CategoryPage,
   ConfigSource,
@@ -33,6 +35,9 @@ import type {
 
 const api = {
   info: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.appInfo),
+  checkForUpdate: (): Promise<AppUpdateResult> => ipcRenderer.invoke(IPC.appCheckUpdate),
+  startupUpdate: (): Promise<AvailableAppUpdate | null> => ipcRenderer.invoke(IPC.appStartupUpdate),
+  dismissStartupUpdate: (): void => ipcRenderer.send(IPC.appDismissStartupUpdate),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke(IPC.openExternal, url),
 
   settings: {

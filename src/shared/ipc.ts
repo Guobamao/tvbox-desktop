@@ -1,6 +1,9 @@
 /** IPC 通道名常量，主进程与渲染进程共用，避免字符串写错 */
 export const IPC = {
   appInfo: 'app:info',
+  appCheckUpdate: 'app:check-update',
+  appStartupUpdate: 'app:startup-update',
+  appDismissStartupUpdate: 'app:dismiss-startup-update',
   openExternal: 'app:open-external',
 
   settingsGet: 'settings:get',

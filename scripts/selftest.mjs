@@ -155,6 +155,17 @@ const check = (name, actual, expected) => {
   console.log(`  ${pass ? '✓' : '✗'} ${name}${pass ? '' : `  实际 ${JSON.stringify(actual)}`}`)
 }
 
+async function waitForExternalUrl(expectedUrl) {
+  const deadline = Date.now() + 2000
+  let openedUrl = ''
+  do {
+    openedUrl = await readFile(join(runDir, 'opened-external-url.txt'), 'utf8').catch(() => '')
+    if (openedUrl === expectedUrl) break
+    await sleep(50)
+  } while (Date.now() < deadline)
+  return openedUrl
+}
+
 const isIsolatedPage = (target) => target?.url === rendererUrl && target.userData === profile
 const target = await waitFor(
   `window.api?.info().then(({ userData }) => ({ url: location.href.split('#')[0], userData }))`,
@@ -165,6 +176,24 @@ if (!isIsolatedPage(target)) throw new Error('自检页面或数据目录与独�
 if ((await evalJs('window.api.sources.list().then(sources => sources.length)')) !== 0) {
   throw new Error('独立实例中已存在配置源，已停止自检')
 }
+
+const startupRelease = JSON.parse(await readFile(join(runDir, 'github-release.json'), 'utf8')).body.tag_name
+const startupToastText = "document.querySelector('.toast-update .toast-text')?.textContent ?? ''"
+const startupMessage = `发现新版本 ${startupRelease}`
+check('启动时自动检查并提示新版本', await waitFor(startupToastText, (v) => v === startupMessage, 8000), startupMessage)
+await sleep(6200)
+check('更新提示超过普通 Toast 的显示时长后仍保留', await evalJs(startupToastText), startupMessage)
+await evalJs("document.querySelector('.toast-update button')?.click()")
+const startupReleaseUrl = `https://github.com/Guobamao/tvbox-desktop/releases/tag/${startupRelease}`
+check('启动提示可以打开对应的发布页', await waitForExternalUrl(startupReleaseUrl), startupReleaseUrl)
+check('打开发布页后仍保留提示', await evalJs(startupToastText), startupMessage)
+await evalJs("document.querySelector('.toast-update [aria-label=\"关闭更新提示\"]')?.click()")
+check('手动关闭更新提示', await waitFor(startupToastText, (v) => v === '', 3000), '')
+await send('Page.reload')
+await waitFor("!!document.querySelector('.topbar')", (v) => v === true, 8000)
+check('刷新窗口后同一次启动的提示保持关闭', await evalJs('window.api.startupUpdate()'), null)
+const startupUpdateRequests = await readFile(join(runDir, 'github-release-requests.txt'), 'utf8').catch(() => '')
+check('每次启动只自动请求一次发布信息', startupUpdateRequests.trim().split('\n').filter(Boolean).length, 1)
 
 const heldSubscriptions = new Map()
 const stub = createStub((key, json) => {
@@ -869,6 +898,39 @@ const playerResult = await evalJs(
    })()`
 )
 check('点完会给出检测结果（列出播放器或提示未找到）', /^(found:\d+|empty)$/.test(playerResult), true)
+
+await evalJs("[...document.querySelectorAll('.settings-tab')].find(t => t.textContent.trim() === '关于')?.click()")
+const checkUpdateButton = "[...document.querySelectorAll('.settings-shell button')].find(b => b.textContent.trim() === '检查更新')"
+const viewReleaseButton = "[...document.querySelectorAll('.settings-shell button')].find(b => b.textContent.trim() === '查看发布页')"
+const updateStatus = "document.querySelector('.settings-shell [role=status]')?.textContent ?? ''"
+
+async function checkUpdateResult(status, body, message) {
+  await writeFile(join(runDir, 'github-release.json'), JSON.stringify({ status, body }), 'utf8')
+  await evalJs(`${checkUpdateButton}?.click()`)
+  return waitFor(updateStatus, (value) => value === message, 5000)
+}
+
+const installedVersion = await evalJs('window.api.info().then(info => info.version)')
+const [major, minor, patch] = installedVersion.split(/[+-]/, 1)[0].split('.')
+const nextVersion = `${major}.${minor}.1${'0'.repeat(patch.length)}`
+const foundUpdate = `发现新版本 v${nextVersion}`
+check('检查更新按数字比较版本并显示较新的发布版', await checkUpdateResult(200, {
+  tag_name: `v${nextVersion}`,
+  html_url: 'https://example.invalid/release'
+}, foundUpdate), foundUpdate)
+
+await evalJs(`${viewReleaseButton}?.click()`)
+const newReleaseUrl = `https://github.com/Guobamao/tvbox-desktop/releases/tag/v${nextVersion}`
+check('查看发布页通过系统浏览器打开该项目的 GitHub 发布详情',
+  await waitForExternalUrl(newReleaseUrl), newReleaseUrl)
+
+const noUpdate = '暂无可用更新，最新发布版本为 v0.0.0'
+check('已发布版本较旧时提示暂无更新', await checkUpdateResult(200, { tag_name: 'v0.0.0' }, noUpdate), noUpdate)
+check('暂无更新时不显示查看发布页按钮', await evalJs(`!(${viewReleaseButton})`), true)
+const updateFailed = '检查更新失败，GitHub 返回 HTTP 503'
+check('GitHub 请求失败时显示状态', await checkUpdateResult(503, {}, updateFailed), updateFailed)
+const noRelease = 'GitHub 暂无正式发布版本'
+check('请求失败后可重新检查并处理无正式发布的情况', await checkUpdateResult(404, {}, noRelease), noRelease)
 console.log(`    （诊断）本机播放器：${localPlayers.length} 个，界面反馈：${playerResult}`)
 
 console.log('\n[14/14] 网盘蜘蛛模板、多域名容灾、预设去 CMS 与网盘账号接口')

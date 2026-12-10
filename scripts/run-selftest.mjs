@@ -1,6 +1,6 @@
 import { execFile, fork, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -48,12 +48,28 @@ try {
   await mkdir(profile)
   await symlink(join(repo, 'node_modules'), dependencies, process.platform === 'win32' ? 'junction' : 'dir')
   linkedDependencies = true
+  const { name, version } = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'))
+  await writeFile(join(runDir, 'package.json'), JSON.stringify({ name, version, main: 'selftest.cjs' }))
+  const startupTag = `v${Number.parseInt(version, 10) + 1}.0.0`
+  await writeFile(join(runDir, 'github-release.json'), JSON.stringify({ status: 200, body: { tag_name: startupTag } }))
   // 提前设置两个路径，避免主进程使用项目的 data/ 或迁移默认目录里的旧数据。
   await writeFile(entry, `
-const { app } = require('electron')
+const { app, shell } = require('electron')
+const { appendFile, readFile, writeFile } = require('node:fs/promises')
+const { join } = require('node:path')
 if (app.isPackaged) throw new Error('自检需要开发版 Electron')
 app.setAppPath(__dirname)
 app.setPath('userData', ${JSON.stringify(profile)})
+const fetchUpstream = globalThis.fetch
+globalThis.fetch = async (input, options) => {
+  if (input === 'https://api.github.com/repos/Guobamao/tvbox-desktop/releases/latest') {
+    await appendFile(join(__dirname, 'github-release-requests.txt'), 'check\\n', 'utf8')
+    const { status, body } = JSON.parse(await readFile(join(__dirname, 'github-release.json'), 'utf8'))
+    return Response.json(body, { status })
+  }
+  return fetchUpstream(input, options)
+}
+shell.openExternal = async (url) => writeFile(join(__dirname, 'opened-external-url.txt'), url, 'utf8')
 require('./out/main/index.js')
 `)
   const env = { ...process.env }
@@ -64,7 +80,7 @@ require('./out/main/index.js')
     '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    entry
+    runDir
   ], { cwd: runDir, env, stdio: ['ignore', 'inherit', 'pipe'], windowsHide: true })
   electron.stderr.pipe(process.stderr, { end: false })
   const electronExited = once(electron, 'exit').then(([code, signal]) => {

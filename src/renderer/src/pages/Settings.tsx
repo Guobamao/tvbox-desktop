@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import type { AppSettings, ConfigSource, PlayerInfo } from '@shared/types'
+import type { AppSettings, AppUpdateResult, ConfigSource, PlayerInfo } from '@shared/types'
 import { useApp } from '@/store/useApp'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { relativeTime } from '@/utils/format'
 
 type SettingsTab = 'sources' | 'playback' | 'general' | 'about'
+type UpdateState = AppUpdateResult | { status: 'checking' }
 
 interface TextDraft {
   danmakuApiBase: string
@@ -69,6 +70,8 @@ export function Settings(): JSX.Element {
   const [detecting, setDetecting] = useState(false)
   const [dmTesting, setDmTesting] = useState(false)
   const [dmTestMsg, setDmTestMsg] = useState('')
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const checkingUpdate = update?.status === 'checking'
 
   async function add(): Promise<void> {
     const value = url.trim()
@@ -145,6 +148,15 @@ export function Settings(): JSX.Element {
       setDmTestMsg(`✗ 测试失败：${(err as Error).message}`)
     } finally {
       setDmTesting(false)
+    }
+  }
+
+  async function checkUpdate(): Promise<void> {
+    setUpdate({ status: 'checking' })
+    try {
+      setUpdate(await window.api.checkForUpdate())
+    } catch {
+      setUpdate({ status: 'error', message: '检查更新失败，请稍后重试' })
     }
   }
 
@@ -666,6 +678,26 @@ export function Settings(): JSX.Element {
                   <div className="kv-key">开源组件</div>
                   <div className="kv-value">Electron · React · ArtPlayer · hls.js · cheerio</div>
                 </div>
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">应用更新</div>
+                    <div className="setting-row-desc" role="status">{update && describeUpdate(update)}</div>
+                  </div>
+                  <div className="setting-row-ctrl hstack">
+                    <button type="button" className="btn btn-sm" disabled={checkingUpdate} onClick={() => void checkUpdate()}>
+                      {checkingUpdate ? <span className="spin" /> : <Icon name="refresh" size={13} />} 检查更新
+                    </button>
+                    {update?.status === 'available' ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void window.api.openExternal(update.releaseUrl).catch(() => notify('无法打开 GitHub 发布页', 'danger'))}
+                      >
+                        <Icon name="external" size={13} /> 查看发布页
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
               <div className="banner banner-info" style={{ marginTop: 12 }}>
                 本软件仅作本地播放与配置解析，不存储、不提供、不分发任何音视频内容；请自行添加合法的配置源。
@@ -698,6 +730,21 @@ export function Settings(): JSX.Element {
       </div>
     </div>
   )
+}
+
+function describeUpdate(update: UpdateState): string {
+  switch (update.status) {
+    case 'checking':
+      return '正在检查更新…'
+    case 'available':
+      return `发现新版本 v${update.version}`
+    case 'up-to-date':
+      return `暂无可用更新，最新发布版本为 v${update.version}`
+    case 'no-release':
+      return 'GitHub 暂无正式发布版本'
+    case 'error':
+      return update.message
+  }
 }
 
 function clampInt(value: string, min: number, max: number, fallback: number): number {

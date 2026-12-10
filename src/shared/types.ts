@@ -512,6 +512,14 @@ export interface AppInfo {
   userData: string
 }
 
+export type AppUpdateResult =
+  | { status: 'available'; version: string; releaseUrl: string }
+  | { status: 'up-to-date'; version: string }
+  | { status: 'no-release' }
+  | { status: 'error'; message: string }
+
+export type AvailableAppUpdate = Extract<AppUpdateResult, { status: 'available' }>
+
 export interface TestResult {
   ok: boolean
   ms: number

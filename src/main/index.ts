@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { IPC } from '@shared/ipc'
 import type {
   AppInfo,
+  AvailableAppUpdate,
   FavoriteItem,
   HistoryItem,
   NetdiskProviderId,
@@ -69,6 +70,7 @@ import {
   updateSource
 } from './services/sources'
 import { flushStore } from './services/store'
+import { checkForUpdate } from './services/updates'
 
 // ── 数据目录：跟着程序走，不写 C 盘用户目录 ────────────────────────────────
 // 开发时是项目根下的 data/；打包后是 exe 同级的 data/（免安装便携形态）。
@@ -108,6 +110,7 @@ function redirectUserData(): void {
 redirectUserData()
 
 let mainWindow: BrowserWindow | null = null
+let startupUpdate: Promise<AvailableAppUpdate | null> | null = null
 
 async function createWindow(): Promise<void> {
   const saved = (await getSettings()).window
@@ -168,6 +171,11 @@ function registerIpc(): void {
       platform: `${process.platform} ${process.arch}`,
       userData: app.getPath('userData')
     }
+  })
+  ipcMain.handle(IPC.appCheckUpdate, () => checkForUpdate(app.getVersion()))
+  ipcMain.handle(IPC.appStartupUpdate, () => startupUpdate)
+  ipcMain.on(IPC.appDismissStartupUpdate, () => {
+    startupUpdate = null
   })
 
   ipcMain.handle(IPC.openExternal, async (_e, url: string) => {
@@ -378,6 +386,9 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('com.tvbox.desktop')
 
   await ensureReachableProxy()
+  startupUpdate = checkForUpdate(app.getVersion()).then((result) =>
+    result.status === 'available' ? result : null
+  )
   await startLocalProxy()
   startNetdiskPeriodicCleanup()
 
