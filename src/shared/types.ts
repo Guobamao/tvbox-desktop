@@ -448,6 +448,8 @@ export interface AppSettings {
   netdisk: NetdiskSettings
   /** 弹幕展示与数据源设置 */
   danmaku: DanmakuSettings
+  /** 是否开启内置 HLS (.m3u8) 插播切片广告过滤 */
+  filterAds?: boolean
 }
 
 export interface DanmakuSettings {

@@ -405,6 +405,29 @@ export function Settings(): JSX.Element {
           <div className="settings-stack">
             <section className="setting-group">
               <div className="section-head">
+                <div className="section-title">广告过滤</div>
+                <div className="section-more">作用于内置播放器的 HLS (.m3u8) 点播流</div>
+              </div>
+              <div className="panel">
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">自动过滤插播切片广告</div>
+                    <div className="setting-row-desc">
+                      自动识别并剔除正片前或正片中插播的独立广告分片（画面内嵌水印/跑马灯暂无法去除）
+                    </div>
+                  </div>
+                  <div className="setting-row-ctrl">
+                    <Switch
+                      checked={settings.filterAds ?? true}
+                      onChange={(next) => void updateSettings({ filterAds: next })}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="setting-group">
+              <div className="section-head">
                 <div className="section-title">弹幕</div>
                 <div className="section-more">内置腾讯 / B站 / 爱奇艺 / 优酷直连</div>
               </div>

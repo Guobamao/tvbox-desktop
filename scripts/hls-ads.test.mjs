@@ -105,3 +105,27 @@ test('the FFZY duration pattern still requires a matching content fingerprint', 
   assert.equal(url.pathname, '/vod/unknown0.ts')
   assert.equal(headers.Range, 'bytes=0-65535')
 })
+
+test('removes mid-roll truncated ad group inside a fixed-duration playlist with fake discontinuities', async () => {
+  const segs = (count, prefix) =>
+    Array.from({ length: count }, (_, i) => ['#EXTINF:2.000000,', `${prefix}${i}.ts`]).flat()
+  const input = makePlaylist(
+    ...segs(10, 'm1_'),
+    DISC,
+    ...segs(8, 'm2_'),
+    DISC,
+    DISC,
+    ...segs(14, 'ad_'),
+    '#EXTINF:1.280000,', 'ad_end.ts',
+    DISC,
+    ...segs(10, 'm3_'),
+    '#EXTINF:1.640000,', 'm3_end.ts'
+  )
+  const result = await filterHlsPlaylist(input, BASE, true)
+  assert.equal(result.adCount, 1)
+  assert.deepEqual(result.cuts, [{ start: 36, end: 65.28 }])
+  assert.equal(result.playlist.includes('ad_0.ts'), false)
+  assert.equal(result.playlist.includes('ad_end.ts'), false)
+  assert.equal(result.playlist.includes('m2_0.ts'), true)
+  assert.equal(result.playlist.includes('m3_end.ts'), true)
+})

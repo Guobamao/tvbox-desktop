@@ -29,7 +29,7 @@ function makeM3u8Loader(
   referer?: string,
   onSpeed?: (bytesPerSec: number) => void,
   onNetworkFallback?: () => boolean,
-  adFilter?: { allowTrim: boolean; onFiltered?: (count: number) => void }
+  adFilter?: { allowTrim: boolean; onFiltered?: (count: number, duration: number) => void }
 ) {
   return function playM3u8(video: HTMLVideoElement, url: string, art: Artplayer): void {
     const host = art as Artplayer & { hls?: Hls }
@@ -44,7 +44,10 @@ function makeM3u8Loader(
           ? {
               pLoader: createAdFilteringPlaylistLoader(Hls.DefaultConfig.loader, adFilter.allowTrim, (cuts, count) => {
                 hlsTimeCuts.set(art, cuts)
-                if (count > 0) adFilter.onFiltered?.(count)
+                if (count > 0) {
+                  const duration = cuts.reduce((sum, c) => sum + (c.end - c.start), 0)
+                  adFilter.onFiltered?.(count, duration)
+                }
               })
             }
           : {}),
@@ -153,7 +156,9 @@ export interface ArtOptions {
   onVideoNoFrame?: () => void
   /** HLS 遭 Chromium TLS/HTTP2/403 拦截时触发，返回 true 表示已接管回退 */
   onHlsNetworkFallback?: () => boolean
-  onHlsAdsFiltered?: (count: number) => void
+  /** 是否开启点播 HLS 广告切片过滤，默认 true */
+  filterAds?: boolean
+  onHlsAdsFiltered?: (count: number, duration: number) => void
   /** 点播弹幕展示配置（直播不传） */
   danmaku?: {
     items?: DanmakuItem[]
@@ -246,7 +251,9 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
                 setSpeedText?.(bps)
               },
               opts.onHlsNetworkFallback,
-              opts.live ? undefined : { allowTrim: !firstSub, onFiltered: opts.onHlsAdsFiltered }
+              opts.live || opts.filterAds === false
+                ? undefined
+                : { allowTrim: !firstSub, onFiltered: opts.onHlsAdsFiltered }
             )
           }
         }

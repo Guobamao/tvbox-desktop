@@ -29,7 +29,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     speed: 7,
     antiOverlap: true,
     modes: [0, 1, 2]
-  }
+  },
+  filterAds: true
 }
 
 export async function getSettings(): Promise<AppSettings> {

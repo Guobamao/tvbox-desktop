@@ -144,7 +144,7 @@ export function Player(): JSX.Element {
     }
     const playback = playbackRef.current
     const el = containerRef.current
-    if (!el || !episode) return
+    if (loading || !el || !episode) return
     el.innerHTML = ''
     setHint('')
     setError('')
@@ -248,10 +248,16 @@ export function Player(): JSX.Element {
         url,
         referer,
         accent: settings?.accent,
-        onHlsAdsFiltered: (count) => {
+        filterAds: settings?.filterAds !== false,
+        onHlsAdsFiltered: (count, duration) => {
           if (!alive || playback.adToastShown) return
           playback.adToastShown = true
-          notify(`已过滤 ${count} 段广告`, 'success', PLAYBACK_TOAST_DURATION)
+          const sec = Math.round(duration * 10) / 10
+          notify(
+            sec > 0 ? `已过滤 ${count} 条广告，过滤时长 ${sec}s` : `已过滤 ${count} 条广告`,
+            'success',
+            PLAYBACK_TOAST_DURATION
+          )
         },
         subtitles,
         danmaku: {
@@ -382,7 +388,7 @@ export function Player(): JSX.Element {
       art?.destroy(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playbackPath, episode?.url, referer, settings?.accent])
+  }, [loading, playbackPath, episode?.url, referer, settings?.accent])
 
   const applyDanmakuResult = useCallback((res: DanmakuLoadResult, automatic = false): void => {
     const playback = playbackRef.current

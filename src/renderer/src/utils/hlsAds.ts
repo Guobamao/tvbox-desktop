@@ -25,7 +25,7 @@ interface Segment {
 interface Group {
   segments: Segment[]
   duration: number
-  discontinuityLine: number
+  discontinuityLines: number[]
 }
 
 export interface HlsTimeCut {
@@ -62,7 +62,7 @@ function readGroups(lines: string[]): Group[] | null {
   if (lines[0]?.trim() !== '#EXTM3U' || !lines.some((line) => line.trim() === '#EXT-X-ENDLIST')) {
     return null
   }
-  let group: Group = { segments: [], duration: 0, discontinuityLine: -1 }
+  let group: Group = { segments: [], duration: 0, discontinuityLines: [] }
   const groups = [group]
   let duration: number | undefined
   let durationLine = -1
@@ -71,8 +71,12 @@ function readGroups(lines: string[]): Group[] | null {
     const line = raw.trim()
     if (line === DISCONTINUITY) {
       if (duration !== undefined || gap) return null
-      group = { segments: [], duration: 0, discontinuityLine: uriLine }
-      groups.push(group)
+      if (group.segments.length === 0) {
+        group.discontinuityLines.push(uriLine)
+      } else {
+        group = { segments: [], duration: 0, discontinuityLines: [uriLine] }
+        groups.push(group)
+      }
     } else if (line.startsWith('#EXTINF:')) {
       if (duration !== undefined) return null
       duration = Number(line.slice(8).split(',', 1)[0])
@@ -138,6 +142,36 @@ async function hasKnownAdPrefix(url: URL, signal: AbortSignal): Promise<boolean>
   }
 }
 
+/** 若整片几乎全部使用同一固定切片时长（>=95%），返回该时长（秒），否则返回 0 */
+function detectFixedDuration(groups: Group[]): number {
+  const counts = new Map<number, number>()
+  let total = 0
+  const lastGroup = groups[groups.length - 1]
+  const lastSeg = lastGroup?.segments[lastGroup.segments.length - 1]
+  for (const group of groups) {
+    for (const seg of group.segments) {
+      if (seg === lastSeg || seg.gap) continue
+      const bucket = Math.round(seg.duration * 1000)
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1)
+      total++
+    }
+  }
+  if (total < 20) return 0
+  let bestBucket = 0
+  let bestCount = 0
+  for (const [bucket, count] of counts) {
+    if (count > bestCount) {
+      bestBucket = bucket
+      bestCount = count
+    }
+  }
+  return bestCount / total >= 0.95 ? bestBucket / 1000 : 0
+}
+
+function sameDur(a: number, b: number): boolean {
+  return Math.abs(a - b) < 0.001
+}
+
 export async function filterHlsPlaylist(
   playlist: string,
   baseUrl: string,
@@ -152,6 +186,7 @@ export async function filterHlsPlaylist(
     const url = resolveSegment(uri, baseUrl)
     return url !== undefined && AD_PATH.test(upstreamUrl(url).pathname)
   }
+  const fixedDur = detectFixedDuration(groups)
   const ads = new Set<Group>()
   let probeSignal: AbortSignal | undefined
   for (let i = 0; i < groups.length - 1; i++) {
@@ -162,12 +197,23 @@ export async function filterHlsPlaylist(
     let ad = segments.every(hasAdPath) && next.segments.some((segment) => !hasAdPath(segment))
     if (!ad && i > 0 && duration <= 30 && groups[i - 1].duration >= 120 && next.duration >= 120 &&
         segments.length === FFZY_AD_DURATIONS.length &&
-        segments.every((segment, index) => Math.abs(segment.duration - FFZY_AD_DURATIONS[index]) < 0.001)) {
+        segments.every((segment, index) => sameDur(segment.duration, FFZY_AD_DURATIONS[index]))) {
       // 非凡的广告分片和正片共用命名规则。时长只用于定位，前缀指纹才用于确认。
       const first = resolveSegment(segments[0].uri, baseUrl)
       if (first && upstreamUrl(first).hostname.endsWith('.feifei-play.com')) {
         probeSignal ??= signal ? AbortSignal.any([signal, AbortSignal.timeout(3500)]) : AbortSignal.timeout(3500)
         ad = await hasKnownAdPrefix(first, probeSignal)
+      }
+    }
+    // 固定时长切片流中（如全片统一 2s），若正片中间出现独立编码并截断收尾的短分组（前 N-1 片=fixedDur，末片<fixedDur-0.1），判定为插播广告。
+    if (!ad && fixedDur > 0 && i > 0 && duration <= 60 && segments.length >= 2) {
+      const prevLast = groups[i - 1].segments[groups[i - 1].segments.length - 1]
+      const nextFirst = next.segments[0]
+      const tail = segments[segments.length - 1]
+      if (prevLast && nextFirst && sameDur(prevLast.duration, fixedDur) && sameDur(nextFirst.duration, fixedDur) &&
+          tail.duration < fixedDur - 0.1 &&
+          segments.slice(0, -1).every((segment) => sameDur(segment.duration, fixedDur))) {
+        ad = true
       }
     }
     if (ad) ads.add(groups[i])
@@ -195,7 +241,7 @@ export async function filterHlsPlaylist(
   for (const group of groups) {
     if (ads.has(group)) {
       cuts.push({ start: time, end: time + group.duration })
-      removed.add(group.discontinuityLine)
+      for (const dl of group.discontinuityLines) removed.add(dl)
       for (const segment of group.segments) {
         removed.add(segment.durationLine)
         removed.add(segment.uriLine)
