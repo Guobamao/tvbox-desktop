@@ -431,12 +431,16 @@ export interface QrPollResult {
   account?: NetdiskAccountStatus
 }
 
+export type ThemeMode = 'system' | 'light' | 'dark'
+
 export interface AppSettings {
   /** 聚合搜索并发数 */
   concurrency: number
   /** 单请求超时秒数 */
   timeout: number
   userAgent: string
+  /** 外观主题：跟随系统 / 浅色 / 深色 */
+  theme?: ThemeMode
   accent: string
   density: 'comfortable' | 'compact'
   sidebarCollapsed: boolean

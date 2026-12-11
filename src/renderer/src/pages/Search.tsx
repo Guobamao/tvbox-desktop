@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/icons'
@@ -16,10 +16,14 @@ const savedSearchUi = {
 export function Search(): JSX.Element {
   const [params, setParams] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
   const sites = useApp((s) => s.sites)
   const search = useApp((s) => s.search)
+  const searchHistory = useApp((s) => s.searchHistory)
   const runSearch = useApp((s) => s.runSearch)
   const clearSearch = useApp((s) => s.clearSearch)
+  const removeSearchHistory = useApp((s) => s.removeSearchHistory)
+  const clearSearchHistory = useApp((s) => s.clearSearchHistory)
 
   const wdParam = params.get('wd') ?? ''
   const forceToken = (location.state as { forceSearch?: number } | null)?.forceSearch ?? 0
@@ -173,16 +177,49 @@ export function Search(): JSX.Element {
           }
         />
       ) : !wdParam ? (
-        <EmptyState
-          icon={<Icon name="search" size={26} />}
-          title="输入片名开始聚合搜索"
-          desc="支持按片名、演员或关键词一次检索所有已启用站点。"
-          actions={
-            <Link className="btn btn-primary" to="/">
-              返回首页
-            </Link>
-          }
-        />
+        <>
+          <EmptyState
+            icon={<Icon name="search" size={26} />}
+            title="输入片名开始聚合搜索"
+            desc="支持按片名、演员或关键词一次检索所有已启用站点。"
+            actions={
+              <Link className="btn btn-primary" to="/">
+                返回首页
+              </Link>
+            }
+          />
+          {searchHistory.length > 0 ? (
+            <section className="section">
+              <div className="section-head">
+                <div className="section-title">最近搜索</div>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={clearSearchHistory}>
+                  清空记录
+                </button>
+              </div>
+              <div className="chips">
+                {searchHistory.map((item) => (
+                  <span key={item} className="chip search-history-chip">
+                    <button
+                      type="button"
+                      className="search-history-chip-btn"
+                      onClick={() => navigate(`/search?wd=${encodeURIComponent(item)}`, { state: { forceSearch: Date.now() } })}
+                    >
+                      {item}
+                    </button>
+                    <button
+                      type="button"
+                      className="search-history-chip-del"
+                      title="删除"
+                      onClick={() => removeSearchHistory(item)}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </>
       ) : (
         <>
           <div className="chips" style={{ marginBottom: 14 }}>

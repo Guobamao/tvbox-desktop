@@ -1,6 +1,13 @@
 import { NavLink } from 'react-router-dom'
-import { useApp } from '@/store/useApp'
+import type { ThemeMode } from '@shared/types'
+import { switchThemeWithRipple, useApp } from '@/store/useApp'
 import { Icon, type IconName } from './icons'
+
+const THEME_CYCLE: Record<ThemeMode, { next: ThemeMode; icon: IconName; label: string; title: string }> = {
+  system: { next: 'light', icon: 'monitor', label: '主题：跟随', title: '当前：跟随系统（点击切换浅色）' },
+  light: { next: 'dark', icon: 'sun', label: '主题：浅色', title: '当前：浅色（点击切换深色）' },
+  dark: { next: 'system', icon: 'moon', label: '主题：深色', title: '当前：深色（点击切换跟随系统）' }
+}
 
 interface NavDef {
   to: string
@@ -13,6 +20,8 @@ interface NavDef {
 
 export function Sidebar(): JSX.Element {
   const collapsed = useApp((s) => s.settings?.sidebarCollapsed ?? false)
+  const themeMode: ThemeMode = useApp((s) => s.settings?.theme ?? 'system')
+  const themeMeta = THEME_CYCLE[themeMode]
   const sites = useApp((s) => s.sites)
   const sources = useApp((s) => s.sources)
   const netdiskAccounts = useApp((s) => s.netdiskAccounts)
@@ -75,6 +84,17 @@ export function Sidebar(): JSX.Element {
       </nav>
 
       <div className="sidebar-foot">
+        <button
+          type="button"
+          className="nav-item"
+          title={themeMeta.title}
+          onClick={(e) => switchThemeWithRipple(themeMeta.next, e)}
+        >
+          <span className="nav-icon">
+            <Icon name={themeMeta.icon} />
+          </span>
+          <span className="nav-label">{themeMeta.label}</span>
+        </button>
         <button
           type="button"
           className="nav-item"

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, AppUpdateResult, ConfigSource, PlayerInfo } from '@shared/types'
-import { useApp } from '@/store/useApp'
+import { switchThemeWithRipple, useApp } from '@/store/useApp'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { relativeTime } from '@/utils/format'
@@ -575,6 +575,33 @@ export function Settings(): JSX.Element {
                 <div className="section-more">修改后即时生效</div>
               </div>
               <div className="panel">
+                <div className="setting-row">
+                  <div className="setting-row-info">
+                    <div className="setting-row-title">外观主题</div>
+                    <div className="setting-row-desc">切换浅色、深色或跟随系统自动适配</div>
+                  </div>
+                  <div className="setting-row-ctrl">
+                    <div className="chips">
+                      {(
+                        [
+                          ['system', '跟随系统'],
+                          ['light', '浅色'],
+                          ['dark', '深色']
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`chip${(settings.theme ?? 'system') === mode ? ' active' : ''}`}
+                          onClick={(e) => switchThemeWithRipple(mode, e)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="setting-row">
                   <div className="setting-row-info">
                     <div className="setting-row-title">界面密度</div>

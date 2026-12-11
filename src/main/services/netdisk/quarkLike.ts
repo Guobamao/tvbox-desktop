@@ -29,6 +29,7 @@ export interface QuarkLikeConfig {
   casBase: string
   casMethod?: 'GET' | 'POST'
   casReferer?: string
+  casUserAgent?: string
   accountInfoExtraQs?: string
   qrClientId: string
   qrUrlBuilder: (token: string) => string
@@ -222,9 +223,13 @@ export function createQuarkLikeProvider(cfg: QuarkLikeConfig): NetdiskProvider {
 
     async startQrLogin(): Promise<QrLoginSession & { internal?: Record<string, unknown> }> {
       const requestId = cfg.casMethod === 'POST' ? String(Date.now()) : randomUUID()
-      const casHeaders = cfg.casReferer
-        ? { Referer: cfg.casReferer, Origin: new URL(cfg.casReferer).origin }
-        : undefined
+      const casHeaders =
+        cfg.casReferer || cfg.casUserAgent
+          ? {
+              ...(cfg.casReferer ? { Referer: cfg.casReferer, Origin: new URL(cfg.casReferer).origin } : {}),
+              ...(cfg.casUserAgent ? { 'User-Agent': cfg.casUserAgent } : {})
+            }
+          : undefined
       const res =
         cfg.casMethod === 'POST'
           ? await req(`${cfg.casBase}/cas/ajax/getTokenForQrcodeLogin`, {
@@ -239,7 +244,7 @@ export function createQuarkLikeProvider(cfg: QuarkLikeConfig): NetdiskProvider {
           : await req(
               `${cfg.casBase}/cas/ajax/getTokenForQrcodeLogin` +
                 `?client_id=${cfg.qrClientId}&v=1.2&request_id=${encodeURIComponent(requestId)}`,
-              { timeoutMs: 10_000 }
+              { headers: casHeaders, timeoutMs: 10_000 }
             )
       const token = res.data?.data?.members?.token
       if (!token) throw new Error(`获取${cfg.name}登录二维码失败`)
@@ -261,9 +266,13 @@ export function createQuarkLikeProvider(cfg: QuarkLikeConfig): NetdiskProvider {
       const requestId =
         cfg.casMethod === 'POST' ? String(Date.now()) : String(session.internal?.requestId ?? '')
       let casCookie = String(session.internal?.casCookie ?? '')
-      const casHeaders = cfg.casReferer
-        ? { Referer: cfg.casReferer, Origin: new URL(cfg.casReferer).origin }
-        : undefined
+      const casHeaders =
+        cfg.casReferer || cfg.casUserAgent
+          ? {
+              ...(cfg.casReferer ? { Referer: cfg.casReferer, Origin: new URL(cfg.casReferer).origin } : {}),
+              ...(cfg.casUserAgent ? { 'User-Agent': cfg.casUserAgent } : {})
+            }
+          : undefined
       const res =
         cfg.casMethod === 'POST'
           ? await req(`${cfg.casBase}/cas/ajax/getServiceTicketByQrcodeToken`, {
@@ -280,7 +289,7 @@ export function createQuarkLikeProvider(cfg: QuarkLikeConfig): NetdiskProvider {
           : await req(
               `${cfg.casBase}/cas/ajax/getServiceTicketByQrcodeToken` +
                 `?client_id=${cfg.qrClientId}&v=1.2&token=${encodeURIComponent(token)}&request_id=${encodeURIComponent(requestId)}`,
-              { cookie: casCookie || undefined }
+              { cookie: casCookie || undefined, headers: casHeaders }
             )
       casCookie = mergeCookieString(casCookie, res.setCookies)
       if (session.internal) session.internal.casCookie = casCookie

@@ -12,6 +12,9 @@ export const quarkProvider = createQuarkLikeProvider({
   prParam: 'ucpro',
   casBase: 'https://uop.quark.cn',
   casMethod: 'GET',
+  casReferer: 'https://pan.quark.cn/',
+  casUserAgent:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   accountInfoExtraQs: '&fr=pc&platform=pc',
   qrClientId: '532',
   qrUrlBuilder: (token) =>

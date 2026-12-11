@@ -10,7 +10,7 @@
   align-items: center;
   justify-content: center;
   gap: 14px;
-  background: #fff;
+  background: var(--bg);
 }
 
 .boot-logo,
@@ -79,7 +79,7 @@
   gap: var(--gap);
   padding: 14px var(--gap-l);
   border-bottom: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface);
 }
 
 .first-run-step:last-child {
@@ -120,7 +120,7 @@
   max-width: 420px;
   padding: 11px 14px;
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-pop);
@@ -182,7 +182,7 @@
   padding: var(--gap-xl);
   background:
     radial-gradient(1200px 200px at 0% 0%, var(--accent-soft), transparent 70%),
-    #fff;
+    var(--surface);
   margin-bottom: var(--gap-xl);
 }
 
@@ -241,7 +241,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   padding: 14px var(--gap-l);
-  background: #fff;
+  background: var(--surface);
   transition: all var(--dur) var(--ease);
 }
 
@@ -251,12 +251,12 @@
 }
 
 .milestone.done {
-  background: linear-gradient(180deg, var(--success-soft), #fff 60%);
-  border-color: #d5f2e0;
+  background: linear-gradient(180deg, var(--success-soft), var(--surface) 60%);
+  border-color: var(--border-strong);
 }
 
 .milestone.doing {
-  background: linear-gradient(180deg, var(--accent-soft), #fff 60%);
+  background: linear-gradient(180deg, var(--accent-soft), var(--surface) 60%);
   border-color: var(--accent-border);
 }
 
@@ -325,7 +325,7 @@
   padding: 0 10px;
   border-radius: 20px;
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface);
   color: var(--text-2);
   font-size: 12px;
   cursor: pointer;
@@ -488,7 +488,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--gap);
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--surface-overlay);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-l);
@@ -1172,7 +1172,7 @@
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
-  background: #fff;
+  background: var(--surface);
   color: var(--text-2);
   font-size: 12px;
   text-align: center;

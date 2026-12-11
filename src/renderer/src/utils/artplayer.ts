@@ -204,17 +204,20 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   const proxyMatch = /^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.exec(opts.url)
   const canBoostAudio = Boolean(proxyMatch || hls)
   const BOOST_STORAGE_KEY = 'tvbox_audio_boost'
-  const readSavedBoost = (): number => {
+  type BoostMode = 'auto' | 1 | 2 | 4 | 6 | 8
+  const readSavedBoost = (): BoostMode => {
     try {
-      const n = Number(localStorage.getItem(BOOST_STORAGE_KEY) ?? '4')
-      return [1, 2, 4, 6, 8].includes(n) ? n : 4
+      const raw = localStorage.getItem(BOOST_STORAGE_KEY)
+      if (!raw || raw === 'auto') return 'auto'
+      const n = Number(raw)
+      return n === 1 || n === 2 || n === 4 || n === 6 || n === 8 ? n : 'auto'
     } catch {
-      return 4
+      return 'auto'
     }
   }
   const initialBoost = readSavedBoost()
-  const boostLabel = (v: number): string =>
-    v === 1 ? '关闭' : v === 4 ? '电影 (4×)' : `${v}×`
+  const boostLabel = (v: BoostMode): string =>
+    v === 'auto' ? '自动' : v === 1 ? '关闭' : v === 4 ? '电影 (4×)' : `${v}×`
   const firstSub = opts.subtitles?.[0]
   let lastHlsSpeedAt = 0
   let setSpeedText: ((bps: number) => void) | null = null
@@ -296,6 +299,21 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
         name: 'hud-speed',
         html: '0 KB/s',
         style: { ...hudBaseStyle, right: '12px' }
+      },
+      {
+        name: 'hud-gesture',
+        html: '',
+        style: {
+          ...hudBaseStyle,
+          left: '50%',
+          top: '16px',
+          transform: 'translateX(-50%)',
+          padding: '5px 12px',
+          borderRadius: '999px',
+          fontSize: '13px',
+          fontWeight: '500',
+          display: 'none'
+        }
       }
     ],
     autoplay: true,
@@ -316,6 +334,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
 
   const resEl = art.layers['hud-resolution'] as HTMLElement | undefined
   const speedEl = art.layers['hud-speed'] as HTMLElement | undefined
+  const gestureEl = art.layers['hud-gesture'] as HTMLElement | undefined
 
   setSpeedText = (bps: number): void => {
     if (speedEl) speedEl.textContent = formatSpeed(bps)
@@ -377,16 +396,208 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     }
   })
 
-  // 针对 5.1/7.1 电影在 Chromium 下混音偏小声的问题：在 CORS 安全流（本地代理 / MSE HLS）上
-  // 采用「前置高倍增益 + 后置防爆音限幅器」链路，确保小声对白不被提前压缩、大场面不破音。
+  // 长按快进与滚轮手势增强（长按 → / 长按画面 3× 临时倍速，滚轮调音量）
+  {
+    const videoEl = art.template?.$video
+    const playerEl = art.template?.$player ?? el
+    let gestureTimer: ReturnType<typeof setTimeout> | null = null
+    let holdTimer: ReturnType<typeof setTimeout> | null = null
+    let holdSource: 'key' | 'mouse' | null = null
+    let savedRate = 1
+    let suppressNextClick = false
+    let downX = 0
+    let downY = 0
+
+    const showGestureHud = (text: string, autoHideMs = 0): void => {
+      if (!gestureEl) return
+      if (gestureTimer) {
+        clearTimeout(gestureTimer)
+        gestureTimer = null
+      }
+      gestureEl.textContent = text
+      gestureEl.style.display = 'block'
+      if (autoHideMs > 0) {
+        gestureTimer = setTimeout(() => {
+          gestureEl.style.display = 'none'
+        }, autoHideMs)
+      }
+    }
+
+    const hideGestureHud = (): void => {
+      if (gestureTimer) {
+        clearTimeout(gestureTimer)
+        gestureTimer = null
+      }
+      if (gestureEl) gestureEl.style.display = 'none'
+    }
+
+    const startFastHold = (source: 'key' | 'mouse'): void => {
+      if (opts.live || holdSource) return
+      holdSource = source
+      savedRate = art.playbackRate || 1
+      art.playbackRate = 3
+      if (source === 'mouse') suppressNextClick = true
+      showGestureHud('⏩ 3× 倍速快进中')
+    }
+
+    const stopFastHold = (): void => {
+      if (holdTimer) {
+        clearTimeout(holdTimer)
+        holdTimer = null
+      }
+      if (!holdSource) return
+      holdSource = null
+      art.playbackRate = savedRate
+      hideGestureHud()
+    }
+
+    const isTypingTarget = (target: EventTarget | null): boolean => {
+      const node = target as HTMLElement | null
+      if (!node) return false
+      const tag = node.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable
+    }
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (opts.live || e.key !== 'ArrowRight' || isTypingTarget(e.target)) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (holdSource === 'key') {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      if (e.repeat) {
+        // 长按已进入 repeat 阶段时立刻切 3× 并拦截 ArtPlayer 原生连跳
+        e.preventDefault()
+        e.stopPropagation()
+        if (holdTimer) {
+          clearTimeout(holdTimer)
+          holdTimer = null
+        }
+        startFastHold('key')
+        return
+      }
+      if (!holdTimer) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null
+          startFastHold('key')
+        }, 220)
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent): void => {
+      if (e.key === 'ArrowRight') stopFastHold()
+    }
+
+    const onMouseDown = (e: MouseEvent): void => {
+      if (opts.live || e.button !== 0 || !videoEl) return
+      const target = e.target as HTMLElement | null
+      if (!target || target.closest('.art-bottom, .art-controls, .art-setting, .art-contextmenu')) return
+      downX = e.clientX
+      downY = e.clientY
+      if (holdTimer) clearTimeout(holdTimer)
+      holdTimer = setTimeout(() => {
+        holdTimer = null
+        startFastHold('mouse')
+      }, 260)
+    }
+
+    const onMouseMove = (e: MouseEvent): void => {
+      if (!holdTimer || holdSource) return
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) {
+        clearTimeout(holdTimer)
+        holdTimer = null
+      }
+    }
+
+    const onClickCapture = (e: MouseEvent): void => {
+      if (!suppressNextClick) return
+      suppressNextClick = false
+      e.preventDefault()
+      e.stopPropagation()
+    }
+
+    const onWheel = (e: WheelEvent): void => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.art-setting, .art-contextmenu, .art-danmuku-emitter')) return
+      if (Math.abs(e.deltaY) < 1) return
+      e.preventDefault()
+
+      const step = e.deltaY < 0 ? 0.05 : -0.05
+      const nextVol = Math.round(Math.max(0, Math.min(1, art.volume + step)) * 100) / 100
+      art.volume = nextVol
+      showGestureHud(`音量 ${Math.round(nextVol * 100)}%`, 1000)
+    }
+
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', stopFastHold)
+    window.addEventListener('mouseup', stopFastHold)
+    playerEl.addEventListener('mousedown', onMouseDown)
+    playerEl.addEventListener('mousemove', onMouseMove)
+    playerEl.addEventListener('click', onClickCapture, true)
+    playerEl.addEventListener('wheel', onWheel, { passive: false })
+
+    art.on('destroy', () => {
+      stopFastHold()
+      if (gestureTimer) clearTimeout(gestureTimer)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', stopFastHold)
+      window.removeEventListener('mouseup', stopFastHold)
+      playerEl.removeEventListener('mousedown', onMouseDown)
+      playerEl.removeEventListener('mousemove', onMouseMove)
+      playerEl.removeEventListener('click', onClickCapture, true)
+      playerEl.removeEventListener('wheel', onWheel)
+    })
+  }
+
+  // 针对 5.1/7.1 电影及低电平 AAC 混音偏小声的问题：在 CORS 安全流（本地代理 / MSE HLS）上
+  // 挂载「前级响度监测 + 增益节点 + 后置防爆音限幅器」链路。默认「自动」模式按前级 RMS 平滑自适应增益（1×–4.5×）。
   if (canBoostAudio && typeof AudioContext !== 'undefined' && art.video) {
     let audioCtx: AudioContext | null = null
+    let analyserNode: AnalyserNode | null = null
     let gainNode: GainNode | null = null
     let limiterNode: DynamicsCompressorNode | null = null
-    let currentBoost = initialBoost
+    let boostTimer: ReturnType<typeof setInterval> | null = null
+    let currentMode: BoostMode = initialBoost
+    let autoGain = 1
+    let sampleBuf: Float32Array<ArrayBuffer> | null = null
 
-    const applyBoost = (val: number): void => {
-      currentBoost = val
+    const updateAutoGain = (): void => {
+      if (currentMode !== 'auto' || !audioCtx || !analyserNode || !gainNode || !art.video || art.video.paused) {
+        return
+      }
+      if (!sampleBuf || sampleBuf.length !== analyserNode.fftSize) {
+        sampleBuf = new Float32Array(new ArrayBuffer(analyserNode.fftSize * 4))
+      }
+      analyserNode.getFloatTimeDomainData(sampleBuf)
+      let sumSq = 0
+      let peak = 0
+      for (let i = 0; i < sampleBuf.length; i++) {
+        const v = sampleBuf[i]
+        sumSq += v * v
+        const av = v < 0 ? -v : v
+        if (av > peak) peak = av
+      }
+      const rms = Math.sqrt(sumSq / sampleBuf.length)
+      // 低于 -48 dBFS 视为静音/底噪，保持当前增益不抬升底噪
+      if (rms < 0.004) return
+
+      const targetRms = 0.085
+      let desired = Math.max(1, Math.min(4.5, targetRms / rms))
+      if (peak * desired > 0.95) {
+        desired = Math.max(1, Math.min(desired, 0.95 / Math.max(peak, 0.01)))
+      }
+      // 快降慢升平滑包络，防止瞬间大声破音或频繁抽搐
+      const alpha = desired < autoGain ? 0.35 : 0.08
+      autoGain = autoGain + (desired - autoGain) * alpha
+      gainNode.gain.setTargetAtTime(autoGain, audioCtx.currentTime, 0.08)
+      limiterNode?.ratio.setTargetAtTime(autoGain > 1.05 ? 20 : 1, audioCtx.currentTime, 0.04)
+    }
+
+    const applyBoost = (val: BoostMode): void => {
+      currentMode = val
       try {
         localStorage.setItem(BOOST_STORAGE_KEY, String(val))
       } catch {
@@ -394,8 +605,13 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       }
       if (!audioCtx || !gainNode || !limiterNode) return
       const t = audioCtx.currentTime
-      gainNode.gain.setValueAtTime(val, t)
-      limiterNode.ratio.setValueAtTime(val > 1 ? 20 : 1, t)
+      if (val === 'auto') {
+        gainNode.gain.setTargetAtTime(autoGain, t, 0.05)
+        limiterNode.ratio.setValueAtTime(20, t)
+      } else {
+        gainNode.gain.setValueAtTime(val, t)
+        limiterNode.ratio.setValueAtTime(val > 1 ? 20 : 1, t)
+      }
     }
 
     const ensureAudioGraph = (): void => {
@@ -403,16 +619,20 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
         try {
           audioCtx = new AudioContext()
           const src = audioCtx.createMediaElementSource(art.video)
+          analyserNode = audioCtx.createAnalyser()
+          analyserNode.fftSize = 1024
           gainNode = audioCtx.createGain()
           limiterNode = audioCtx.createDynamicsCompressor()
           limiterNode.threshold.setValueAtTime(-1.5, audioCtx.currentTime)
           limiterNode.knee.setValueAtTime(2, audioCtx.currentTime)
           limiterNode.attack.setValueAtTime(0.002, audioCtx.currentTime)
           limiterNode.release.setValueAtTime(0.15, audioCtx.currentTime)
-          src.connect(gainNode)
+          src.connect(analyserNode)
+          analyserNode.connect(gainNode)
           gainNode.connect(limiterNode)
           limiterNode.connect(audioCtx.destination)
-          applyBoost(currentBoost)
+          applyBoost(currentMode)
+          boostTimer = setInterval(updateAutoGain, 120)
         } catch {
           audioCtx = null
         }
@@ -425,6 +645,10 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     art.on('play', ensureAudioGraph)
     art.on('video:play', ensureAudioGraph)
     art.on('destroy', () => {
+      if (boostTimer) {
+        clearInterval(boostTimer)
+        boostTimer = null
+      }
       if (audioCtx) {
         void audioCtx.close().catch(() => undefined)
         audioCtx = null
@@ -436,6 +660,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       html: '音量增强',
       tooltip: boostLabel(initialBoost),
       selector: [
+        { html: '自动 (推荐)', value: 'auto', default: initialBoost === 'auto' },
         { html: '关闭', value: 1, default: initialBoost === 1 },
         { html: '标准 (2×)', value: 2, default: initialBoost === 2 },
         { html: '电影增强 (4×)', value: 4, default: initialBoost === 4 },
@@ -443,7 +668,9 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
         { html: '极限 (8×)', value: 8, default: initialBoost === 8 }
       ],
       onSelect(item) {
-        const val = Number((item as { value?: number }).value ?? 4)
+        const raw = (item as { value?: BoostMode | string }).value
+        const val: BoostMode =
+          raw === 'auto' || raw === 1 || raw === 2 || raw === 4 || raw === 6 || raw === 8 ? raw : 'auto'
         ensureAudioGraph()
         applyBoost(val)
         return boostLabel(val)

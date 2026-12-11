@@ -458,9 +458,9 @@ check(
   await evalJs("document.querySelectorAll('.chip-source.active').length"),
   1
 )
-const playbackToasts = `window.selftestPlaybackToasts.filter(text => /^已(?:加载 \\d+ 条弹幕|过滤 \\d+ 段广告)$/.test(text)).sort()`
-const firstToasts = ['已加载 6500 条弹幕', '已过滤 1 段广告']
-check('超过 6000 条弹幕完整装载并提示实际数量', await waitFor(
+const playbackToasts = `window.selftestPlaybackToasts.filter(text => /^已(?:加载 \\d+ 条弹幕|过滤 \\d+ 条广告(?:，过滤时长 [\\d.]+s)?)$/.test(text)).sort()`
+const firstToasts = ['已加载 6500 条弹幕', '已过滤 1 条广告，过滤时长 4s']
+check('超过 6000 条弹幕完整装载并提示实际数量与过滤时长', await waitFor(
   playbackToasts, (texts) => firstToasts.every((text) => texts.includes(text)), 25000
 ), firstToasts)
 const danmakuButtonText = `Array.from(document.querySelectorAll('.player-bar button'), b => b.textContent.trim())
@@ -470,12 +470,31 @@ check('点播开始时有弹幕匹配提示', await evalJs("window.selftestPlayb
 await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
 check('下一集复用相同播放地址时提示本集结果', await waitFor(
   playbackToasts, (texts) => texts.includes('已加载 3 条弹幕') && texts.filter((text) => text === firstToasts[1]).length >= 2, 25000
-), [...firstToasts, '已加载 3 条弹幕', '已过滤 1 段广告'].sort())
+), [...firstToasts, '已加载 3 条弹幕', '已过滤 1 条广告，过滤时长 4s'].sort())
 await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
 check('本集没有弹幕时仍有结果提示', await waitFor(
   "window.selftestPlaybackToasts.includes('本集未匹配到弹幕')", (value) => value === true, 25000
 ), true)
 await evalJs('window.stopSelftestPlaybackToasts()')
+
+// 播放器手势增强：长按 → 触发 3× 临时倍速、松开恢复；滚轮调音量
+await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))")
+await sleep(320)
+const holdHud = await evalJs(
+  `(() => {
+     const v = document.querySelector('video')
+     const hud = [...document.querySelectorAll('.art-layer')].find((el) => el.textContent?.includes('3×'))
+     return JSON.stringify({ rate: v?.playbackRate ?? 0, hud: hud?.textContent?.trim() ?? '', visible: hud ? getComputedStyle(hud).display !== 'none' : false })
+   })()`
+)
+const holdParsed = JSON.parse(holdHud)
+check('长按 → 触发 3× 临时倍速并显示 HUD', holdParsed.rate === 3 && holdParsed.visible, true)
+await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))")
+await sleep(80)
+check('松开 → 自动恢复 1× 原倍速', await evalJs("document.querySelector('video')?.playbackRate"), 1)
+await evalJs("document.querySelector('.art-video-player')?.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }))")
+await sleep(80)
+check('播放器滚轮调节音量并更新 HUD', await evalJs("[...document.querySelectorAll('.art-layer')].some((el) => /音量 \\d+%/.test(el.textContent ?? '') && getComputedStyle(el).display !== 'none')"), true)
 
 const enteredFullscreen = await evalJs("document.querySelector('.art-video-player').requestFullscreen().then(() => true)", true)
 check('原生全屏时 Toast 显示在播放器上方', enteredFullscreen === true && await waitFor(`(() => {
@@ -877,7 +896,17 @@ check('外部播放器不认的协议会被挡住', /不是受支持的协议/.t
 await goto('#/settings', '设置')
 await evalJs(`[...document.querySelectorAll('.settings-tab')].find((t) => t.textContent.includes('播放与弹幕'))?.click()`)
 await sleep(300)
-check('播放设置页已移除 M3U8 广告过滤开关', await evalJs("document.querySelector('.setting-row [title=\"M3U8 广告过滤\"]') === null"), true)
+const adFilterSwitch = `(() => {
+  const row = [...document.querySelectorAll('.setting-row')].find((r) => r.textContent.includes('自动过滤插播切片广告'))
+  return row?.querySelector('button.switch') ?? null
+})()`
+check('设置页存在「自动过滤插播切片广告」开关且默认开启', await evalJs(`${adFilterSwitch}?.getAttribute('aria-pressed')`), 'true')
+await evalJs(`${adFilterSwitch}?.click()`)
+await sleep(250)
+check('关闭广告过滤开关后设置落盘为 false', await evalJs("window.api.settings.get().then((s) => s.filterAds)"), false)
+await evalJs(`${adFilterSwitch}?.click()`)
+await sleep(250)
+check('重新开启广告过滤开关后恢复为 true', await evalJs("window.api.settings.get().then((s) => s.filterAds)"), true)
 const playerDom = JSON.parse(
   await evalJs(
     `(() => {
@@ -1098,6 +1127,44 @@ do {
   await sleep(50)
 } while (Date.now() < deadline)
 check('落盘的订阅列表保留最终操作', persistedSources, expectedSources)
+
+console.log('\n[15/15] 外观主题切换与聚合搜索快捷历史/缓存')
+await evalJs(`[...document.querySelectorAll('.settings-tab')].find((t) => t.textContent.includes('通用'))?.click()`)
+await sleep(200)
+await evalJs(`[...document.querySelectorAll('.setting-row')].find((r) => r.textContent.includes('外观主题'))?.querySelectorAll('button.chip')[2]?.click()`)
+await sleep(550)
+check('设置页切到深色主题后根节点生效', await evalJs("document.documentElement.dataset.theme"), 'dark')
+await evalJs("document.querySelector('.sidebar-foot button.nav-item')?.click()")
+await sleep(550)
+check('侧边栏按钮可循环切换主题', await evalJs("window.api.settings.get().then((s) => s.theme)"), 'system')
+await evalJs(`[...document.querySelectorAll('.setting-row')].find((r) => r.textContent.includes('外观主题'))?.querySelectorAll('button.chip')[1]?.click()`)
+await sleep(550)
+check('切回浅色主题后根节点生效', await evalJs("document.documentElement.dataset.theme"), 'light')
+await evalJs("window.api.settings.set({ theme: 'system' })")
+
+// 快捷搜索历史与空白页标签
+await evalJs("localStorage.removeItem('tvbox_search_history')")
+const topInput = `document.querySelector('.topbar .search-box input')`
+await evalJs(
+  `(() => {
+     const el = ${topInput}
+     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+     setter.call(el, '自检历史词')
+     el.dispatchEvent(new Event('input', { bubbles: true }))
+     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+   })()`
+)
+await waitFor("location.hash", (h) => String(h).includes('/search?wd='), 5000)
+check('搜索后关键词持久化进 localStorage 历史', await evalJs("JSON.parse(localStorage.getItem('tvbox_search_history') || '[]')[0]"), '自检历史词')
+
+await goto('#/search', '聚合搜索')
+check('空白搜索页展示最近搜索标签', await evalJs("[...document.querySelectorAll('.search-history-chip-btn')].some((b) => b.textContent === '自检历史词')"), true)
+await evalJs(`${topInput}?.focus()`)
+await sleep(150)
+check('顶部搜索框聚焦弹出最近搜索下拉面板', await evalJs("document.querySelectorAll('.search-history-pop .search-history-item').length >= 1"), true)
+await evalJs("document.querySelector('.search-history-pop .search-history-clear')?.click()")
+await sleep(150)
+check('清空搜索历史后本地存储归零', await evalJs("JSON.parse(localStorage.getItem('tvbox_search_history') || '[]').length"), 0)
 
 const failed = checks.filter((c) => !c.pass)
 console.log(`\n结果：${checks.length - failed.length}/${checks.length} 通过`)

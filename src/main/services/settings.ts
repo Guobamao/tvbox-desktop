@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   concurrency: 8,
   timeout: 20,
   userAgent: DEFAULT_UA,
+  theme: 'system',
   accent: '#2563EB',
   density: 'compact',
   sidebarCollapsed: false,

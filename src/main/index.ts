@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell } from 'electron'
+import type { ThemeMode } from '@shared/types'
 import { copyFileSync, existsSync, mkdirSync, promises as fsp } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/ipc'
@@ -112,16 +113,29 @@ redirectUserData()
 let mainWindow: BrowserWindow | null = null
 let startupUpdate: Promise<AvailableAppUpdate | null> | null = null
 
+function windowBgColor(): string {
+  return nativeTheme.shouldUseDarkColors ? '#111318' : '#ffffff'
+}
+
+function applyNativeTheme(mode: ThemeMode = 'system'): void {
+  nativeTheme.themeSource = mode
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(windowBgColor())
+  }
+}
+
 async function createWindow(): Promise<void> {
-  const saved = (await getSettings()).window
+  const settings = await getSettings()
+  const saved = settings.window
+  nativeTheme.themeSource = settings.theme ?? 'system'
   mainWindow = new BrowserWindow({
     width: saved.width || DEFAULT_SETTINGS.window.width,
     height: saved.height || DEFAULT_SETTINGS.window.height,
     minWidth: 1100,
     minHeight: 700,
     show: false,
-    // 纯白风格：先把底色刷白，避免启动瞬间的黑屏闪烁
-    backgroundColor: '#ffffff',
+    // 根据当前主题设置启动底色，避免瞬间白屏/黑屏闪烁
+    backgroundColor: windowBgColor(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -186,6 +200,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, async (_e, patch) => {
     const next = await saveSettings(patch)
+    if (patch && 'theme' in patch) applyNativeTheme(next.theme)
     if (patch && 'homeSites' in patch) {
       clearHomeCache()
       clearCategoryCache()

@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { sortLinesByQuality } from '@/utils/media'
 import type {
@@ -10,6 +11,7 @@ import type {
   HistoryGroup,
   HistoryItem,
   HomeSection,
+  ThemeMode,
   LiveResult,
   NetdiskAccountStatus,
   Site,
@@ -118,6 +120,28 @@ const emptyBrowse = (): BrowseSession => ({
  * `if (categories.length || categoriesLoading) return` 那道守卫
  * 会让目录一直停在上一套分类上 —— 表现就是「子分类只剩几个」。
  */
+const SEARCH_HISTORY_KEY = 'tvbox_search_history'
+const MAX_SEARCH_HISTORY = 15
+
+function readSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(SEARCH_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, MAX_SEARCH_HISTORY) : []
+  } catch {
+    return []
+  }
+}
+
+function writeSearchHistory(list: string[]): void {
+  try {
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list))
+  } catch {
+    /* 忽略存储受限 */
+  }
+}
+
 const staleCatalog = () => ({
   categories: [],
   categoriesLoading: false,
@@ -361,6 +385,8 @@ interface AppState {
   presets: SourcePresetInfo[]
 
   search: SearchSession
+  /** 最近搜索关键词（持久化到 localStorage） */
+  searchHistory: string[]
   /** 详情缓存，key 由 detailKey() 生成 */
   details: Record<string, VodDetail>
 
@@ -399,6 +425,8 @@ interface AppState {
   setSitesEnabled: (keys: string[], enabled: boolean) => Promise<void>
   runSearch: (wd: string, sites?: string[]) => Promise<void>
   clearSearch: () => void
+  removeSearchHistory: (wd: string) => void
+  clearSearchHistory: () => void
   loadDetail: (siteKey: string, vodId: string) => Promise<VodDetail>
   loadCategories: () => Promise<void>
   browseCategory: (bucket: string, sub?: string) => Promise<void>
@@ -436,6 +464,7 @@ export const useApp = create<AppState>((set, get) => ({
   presets: [],
 
   search: emptySearch(),
+  searchHistory: typeof window !== 'undefined' ? readSearchHistory() : [],
   details: {},
 
   categories: [],
@@ -589,6 +618,11 @@ export const useApp = create<AppState>((set, get) => ({
   async runSearch(wd, sites) {
     const keyword = (wd ?? '').trim()
     if (!keyword) return
+
+    const nextHistory = [keyword, ...get().searchHistory.filter((x) => x !== keyword)].slice(0, MAX_SEARCH_HISTORY)
+    writeSearchHistory(nextHistory)
+    set({ searchHistory: nextHistory })
+
     const runId = ++searchRunId
     // 先把上一次搜索停掉，否则它还会继续往结果里塞数据
     await window.api.search.cancel()
@@ -637,6 +671,17 @@ export const useApp = create<AppState>((set, get) => ({
     // 让还在路上的那一批结果作废
     searchRunId++
     set({ search: emptySearch() })
+  },
+
+  removeSearchHistory(wd) {
+    const next = get().searchHistory.filter((x) => x !== wd)
+    writeSearchHistory(next)
+    set({ searchHistory: next })
+  },
+
+  clearSearchHistory() {
+    writeSearchHistory([])
+    set({ searchHistory: [] })
   },
 
   async loadDetail(siteKey, vodId) {
@@ -839,14 +884,106 @@ export const useApp = create<AppState>((set, get) => ({
   }
 }))
 
-/** 把设置里的强调色与密度写到根节点，CSS 变量驱动全局 */
+const darkQuery = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null
+
+if (darkQuery) {
+  darkQuery.addEventListener('change', () => {
+    const cur = useApp.getState().settings
+    if (cur && (cur.theme ?? 'system') === 'system') applyTheme(cur)
+  })
+}
+
+function resolveThemeMode(mode: ThemeMode = 'system'): 'light' | 'dark' {
+  return mode === 'system' ? (darkQuery?.matches ? 'dark' : 'light') : mode
+}
+
+/** 切换外观主题并在点击位置播放圆形水波扩散过渡 */
+export function switchThemeWithRipple(
+  mode: ThemeMode,
+  event?: { clientX: number; clientY: number; currentTarget?: HTMLElement | null }
+): void {
+  const { settings, updateSettings } = useApp.getState()
+  const prevResolved = resolveThemeMode(settings?.theme)
+  const nextResolved = resolveThemeMode(mode)
+  const reduceMotion =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> }
+  }
+  if (!doc.startViewTransition || reduceMotion || prevResolved === nextResolved) {
+    void updateSettings({ theme: mode })
+    return
+  }
+
+  let x = window.innerWidth / 2
+  let y = window.innerHeight / 2
+  if (event && (event.clientX > 0 || event.clientY > 0)) {
+    x = event.clientX
+    y = event.clientY
+  } else if (event?.currentTarget) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    x = rect.left + rect.width / 2
+    y = rect.top + rect.height / 2
+  }
+  const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+
+  const root = document.documentElement
+  // 截帧与扩散期间禁用子元素自带的 160ms CSS 渐变，避免截到半过渡灰帧或扩完再二次闪烁
+  root.classList.add('theme-transitioning')
+
+  const transition = doc.startViewTransition(() => {
+    flushSync(() => {
+      if (settings) {
+        const optimistic = { ...settings, theme: mode }
+        useApp.setState({ settings: optimistic })
+        applyTheme(optimistic)
+      }
+    })
+  })
+
+  void transition.ready.then(() => {
+    root.animate(
+      {
+        clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${endRadius}px at ${x}px ${y}px)`]
+      },
+      {
+        duration: 460,
+        easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+        pseudoElement: '::view-transition-new(root)'
+      }
+    )
+  })
+
+  // 动画彻底结束后再恢复 CSS 渐变并发起主进程 IPC 持久化（同步原生标题栏/落盘）
+  void transition.finished.finally(() => {
+    root.classList.remove('theme-transitioning')
+    void useApp.getState().updateSettings({ theme: mode })
+  })
+}
+
+/** 把设置里的主题、强调色与密度写到根节点，CSS 变量驱动全局 */
 function applyTheme(settings: AppSettings): void {
   const root = document.documentElement
+  const resolved = resolveThemeMode(settings.theme)
+  root.dataset.theme = resolved
   if (settings.accent) {
     root.style.setProperty('--accent', settings.accent)
-    root.style.setProperty('--accent-hover', shade(settings.accent, -12))
+    root.style.setProperty('--accent-hover', shade(settings.accent, resolved === 'dark' ? 10 : -12))
+    const rgb = hexToRgb(settings.accent)
+    if (rgb) {
+      root.style.setProperty('--accent-soft', `rgba(${rgb}, ${resolved === 'dark' ? 0.18 : 0.1})`)
+      root.style.setProperty('--accent-border', `rgba(${rgb}, ${resolved === 'dark' ? 0.38 : 0.28})`)
+    }
   }
   root.dataset.density = settings.density
+}
+
+function hexToRgb(hex: string): string | null {
+  const m = /^#?([\da-f]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const num = parseInt(m[1], 16)
+  return `${(num >> 16) & 0xff}, ${(num >> 8) & 0xff}, ${num & 0xff}`
 }
 
 /** 简单调暗/调亮 hex 颜色 */
