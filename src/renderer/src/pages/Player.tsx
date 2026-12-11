@@ -98,6 +98,7 @@ export function Player(): JSX.Element {
   const [dmSelectedAnimeId, setDmSelectedAnimeId] = useState('')
   const [dmUrlInput, setDmUrlInput] = useState('')
   const [dmActionBusy, setDmActionBusy] = useState(false)
+  const [epReversed, setEpReversed] = useState(false)
 
   const detail = details[detailKey(siteKey, vodId)]
   const site = sites.find((s) => s.key === siteKey)
@@ -654,6 +655,7 @@ export function Player(): JSX.Element {
   }
 
   const episodes = line?.episodes ?? []
+  const shownEpisodes = epReversed ? [...episodes].reverse() : episodes
   const prev = epIndex > 0 ? epIndex - 1 : -1
   const next = epIndex < episodes.length - 1 ? epIndex + 1 : -1
   const goTo = (index: number): void => {
@@ -870,8 +872,17 @@ export function Player(): JSX.Element {
             </div>
           </div>
 
+          <div className="player-side-label">
+            <span>选集</span>
+            {episodes.length > 1 ? (
+              <button type="button" className="btn btn-sm" onClick={() => setEpReversed((v) => !v)}>
+                <Icon name="filter" size={12} /> {epReversed ? '正序' : '倒序'}
+              </button>
+            ) : null}
+          </div>
+
           <div className="player-episodes">
-            {episodes.map((ep) => (
+            {shownEpisodes.map((ep) => (
               <button
                 key={`${ep.index}-${ep.url}`}
                 type="button"
