@@ -98,7 +98,7 @@ test('the FFZY duration pattern still requires a matching content fingerprint', 
     DISC, '#EXTINF:150,', 'main2.ts'
   )
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array(65536)))
-  const ffzyUrl = 'https://svip.feifei-play.com/vod/index.m3u8'
+  const ffzyUrl = 'https://vip.ffzy-play6.com/vod/index.m3u8'
   assert.deepEqual(await filterHlsPlaylist(input, ffzyUrl, true), { playlist: input, cuts: [], adCount: 0 })
   assert.equal(fetchMock.mock.callCount(), 1)
   const [url, { headers }] = fetchMock.mock.calls[0].arguments

@@ -198,10 +198,10 @@ export async function filterHlsPlaylist(
     if (!ad && i > 0 && duration <= 30 && groups[i - 1].duration >= 120 && next.duration >= 120 &&
         segments.length === FFZY_AD_DURATIONS.length &&
         segments.every((segment, index) => sameDur(segment.duration, FFZY_AD_DURATIONS[index]))) {
-      // 非凡的广告分片和正片共用命名规则。时长只用于定位，前缀指纹才用于确认。
+      // 切片站的广告分片和正片共用命名规则；5 段微秒级时长与 64KB SHA-256 双重指纹足够精确，不再写死 CDN 域名。
       const first = resolveSegment(segments[0].uri, baseUrl)
-      if (first && upstreamUrl(first).hostname.endsWith('.feifei-play.com')) {
-        probeSignal ??= signal ? AbortSignal.any([signal, AbortSignal.timeout(3500)]) : AbortSignal.timeout(3500)
+      if (first) {
+        probeSignal ??= signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000)
         ad = await hasKnownAdPrefix(first, probeSignal)
       }
     }
