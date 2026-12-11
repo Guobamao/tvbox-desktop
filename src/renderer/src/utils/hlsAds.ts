@@ -172,6 +172,50 @@ function sameDur(a: number, b: number): boolean {
   return Math.abs(a - b) < 0.001
 }
 
+function segmentDir(uri: string, baseUrl: string): string | undefined {
+  const url = resolveSegment(uri, baseUrl)
+  if (!url) return undefined
+  const pathname = upstreamUrl(url).pathname
+  const slash = pathname.lastIndexOf('/')
+  return slash >= 0 ? pathname.slice(0, slash + 1) : '/'
+}
+
+/** 若全片存在占绝对主导的正片目录（>=75% 时长且 >=120s 且 >=10 片），返回该目录路径 */
+function detectMainDirectory(groups: Group[], baseUrl: string): string | undefined {
+  const stats = new Map<string, { duration: number; count: number }>()
+  let totalDuration = 0
+  for (const group of groups) {
+    for (const seg of group.segments) {
+      if (seg.gap) continue
+      const dir = segmentDir(seg.uri, baseUrl)
+      if (!dir) continue
+      const cur = stats.get(dir) ?? { duration: 0, count: 0 }
+      cur.duration += seg.duration
+      cur.count++
+      stats.set(dir, cur)
+      totalDuration += seg.duration
+    }
+  }
+  if (totalDuration < 120) return undefined
+  let bestDir: string | undefined
+  let bestDur = 0
+  let bestCount = 0
+  for (const [dir, s] of stats) {
+    if (s.duration > bestDur) {
+      bestDir = dir
+      bestDur = s.duration
+      bestCount = s.count
+    }
+  }
+  return bestDir && bestCount >= 10 && bestDur >= 120 && bestDur / totalDuration >= 0.75 ? bestDir : undefined
+}
+
+function isTimeSensitiveLine(trimmed: string): boolean {
+  // #EXT-X-KEY:METHOD=NONE 表示未加密，不依赖密钥序号或原时间轴
+  if (/^#EXT-X-KEY:METHOD=NONE(?:\s*,|\s*$)/i.test(trimmed)) return false
+  return TIME_SENSITIVE_TAG.test(trimmed)
+}
+
 export async function filterHlsPlaylist(
   playlist: string,
   baseUrl: string,
@@ -187,6 +231,9 @@ export async function filterHlsPlaylist(
     return url !== undefined && AD_PATH.test(upstreamUrl(url).pathname)
   }
   const fixedDur = detectFixedDuration(groups)
+  const mainDir = detectMainDirectory(groups, baseUrl)
+  const isMainDirGroup = (g: Group): boolean =>
+    mainDir !== undefined && g.segments.some((s) => !s.gap && segmentDir(s.uri, baseUrl) === mainDir)
   const ads = new Set<Group>()
   let probeSignal: AbortSignal | undefined
   for (let i = 0; i < groups.length - 1; i++) {
@@ -216,13 +263,21 @@ export async function filterHlsPlaylist(
         ad = true
       }
     }
+    // 异目录拼片广告（如片头/片中混入另一个独立视频 ID 的短分组）：全片存在绝对主导目录时，异目录短分组直接判定为广告。
+    if (!ad && mainDir && duration <= 60 && (i === 0 ? isMainDirGroup(next) : isMainDirGroup(groups[i - 1]) || isMainDirGroup(next))) {
+      ad = segments.every((segment) => {
+        if (segment.gap) return true
+        const dir = segmentDir(segment.uri, baseUrl)
+        return dir !== undefined && dir !== mainDir
+      })
+    }
     if (ad) ads.add(groups[i])
   }
   if (!ads.size || signal?.aborted) return { playlist, cuts: [], adCount: 0 }
   const newline = playlist.includes('\r\n') ? '\r\n' : '\n'
 
   // 加密、字节范围和外部音轨等依赖原分片序号或时间。此时继续用 GAP 保持原时间轴。
-  if (!allowTrim || lines.some((line) => TIME_SENSITIVE_TAG.test(line.trim()))) {
+  if (!allowTrim || lines.some((line) => isTimeSensitiveLine(line.trim()))) {
     const gaps = new Set<number>()
     for (const group of ads) {
       for (const segment of group.segments) if (!segment.gap) gaps.add(segment.uriLine)

@@ -1,6 +1,6 @@
 # TVBox Desktop
 
-[![Version](https://img.shields.io/badge/version-v1.0.4-2563EB)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.0.5-2563EB)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/hgtuj5688/tvbox-desktop?color=16A34A)](LICENSE)
 
 纯白极简的 Windows 桌面影视聚合客户端。兼容 TVBox 配置订阅与原生 4K 网盘蜘蛛源，主打开箱即用的桌面交互、原画直连与内置弹幕。
@@ -74,8 +74,8 @@
 
 | 安装包 | 说明 |
 | --- | --- |
-| `TVBox Desktop-1.0.4-x64.exe` | **安装版（推荐）**，向导安装，自动创建桌面与开始菜单快捷方式，支持系统卸载 |
-| `TVBox Desktop-1.0.4-x64.zip` | **免安装版**，解压到有写入权限的目录后运行 `TVBox Desktop.exe` |
+| `TVBox Desktop-1.0.5-x64.exe` | **安装版（推荐）**，向导安装，自动创建桌面与开始菜单快捷方式，支持系统卸载 |
+| `TVBox Desktop-1.0.5-x64.zip` | **免安装版**，解压到有写入权限的目录后运行 `TVBox Desktop.exe` |
 
 > **注意**：
 > 1. 请勿安装到 `C:\Program Files` 等需要管理员权限的只读目录，否则同级 `data/` 无法写入（会自动退回 `%APPDATA%\tvbox-desktop\`）。

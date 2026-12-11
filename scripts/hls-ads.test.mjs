@@ -129,3 +129,29 @@ test('removes mid-roll truncated ad group inside a fixed-duration playlist with 
   assert.equal(result.playlist.includes('m2_0.ts'), true)
   assert.equal(result.playlist.includes('m3_end.ts'), true)
 })
+
+test('removes lead and mid-roll foreign-directory ad groups even with KEY METHOD=NONE', async () => {
+  const segs = (count, dir, dur = 3) =>
+    Array.from({ length: count }, (_, i) => [`#EXTINF:${dur},`, `${dir}seg_${i}.ts`]).flat()
+  const input = makePlaylist(
+    '#EXT-X-KEY:METHOD=NONE',
+    ...segs(4, '/20261009/AD_ID/hls/'),
+    DISC,
+    '#EXT-X-KEY:METHOD=NONE',
+    ...segs(25, '/20261207/MAIN_ID/hls/', 5),
+    DISC,
+    '#EXT-X-KEY:METHOD=NONE',
+    ...segs(4, '/20261009/AD_ID/hls/'),
+    DISC,
+    '#EXT-X-KEY:METHOD=NONE',
+    ...segs(25, '/20261207/MAIN_ID/hls/', 5)
+  )
+  const result = await filterHlsPlaylist(input, 'https://example.com/20261207/MAIN_ID/hls/index.m3u8', true)
+  assert.equal(result.adCount, 2)
+  assert.deepEqual(result.cuts, [
+    { start: 0, end: 12 },
+    { start: 137, end: 149 }
+  ])
+  assert.equal(result.playlist.includes('/AD_ID/'), false)
+  assert.equal(result.playlist.includes('/MAIN_ID/'), true)
+})
