@@ -15,7 +15,21 @@ export function TopBar(): JSX.Element {
 
   const [keyword, setKeyword] = useState('')
   const [open, setOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
   const busy = Object.keys(syncing).length > 0
+
+  useEffect(() => {
+    void window.api.window.getAlwaysOnTop().then(setPinned).catch(() => undefined)
+  }, [])
+
+  async function togglePin(): Promise<void> {
+    try {
+      const next = await window.api.window.setAlwaysOnTop(!pinned)
+      setPinned(next)
+    } catch {
+      /* ignore */
+    }
+  }
 
   // 从搜索页返回时把关键词带回输入框
   useEffect(() => {
@@ -111,6 +125,17 @@ export function TopBar(): JSX.Element {
           v{info.version}
         </span>
       ) : null}
+
+      <button
+        type="button"
+        className={`btn btn-ghost btn-sm topbar-pin ${pinned ? 'active' : ''}`}
+        aria-pressed={pinned}
+        aria-label={pinned ? '取消窗口置顶' : '窗口置顶'}
+        title={pinned ? '取消窗口置顶' : '窗口置顶'}
+        onClick={() => void togglePin()}
+      >
+        <Icon name="pin" size={15} />
+      </button>
     </header>
   )
 }

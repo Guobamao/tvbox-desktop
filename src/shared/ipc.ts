@@ -5,6 +5,9 @@ export const IPC = {
   appStartupUpdate: 'app:startup-update',
   appDismissStartupUpdate: 'app:dismiss-startup-update',
   openExternal: 'app:open-external',
+  windowGetAlwaysOnTop: 'window:get-always-on-top',
+  windowSetAlwaysOnTop: 'window:set-always-on-top',
+  windowSyncTheme: 'window:sync-theme',
 
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',

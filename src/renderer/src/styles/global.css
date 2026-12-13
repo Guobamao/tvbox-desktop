@@ -173,6 +173,7 @@ textarea {
   padding: 0 16px;
   flex-shrink: 0;
   overflow: hidden;
+  -webkit-app-region: drag;
 }
 
 .sidebar-logo {
@@ -314,11 +315,30 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--gap);
-  padding: 0 var(--gap-l) 0 var(--gap);
+  padding: 0 148px 0 var(--gap);
   background: var(--surface-translucent);
   backdrop-filter: saturate(180%) blur(12px);
   position: relative;
   z-index: 20;
+  -webkit-app-region: drag;
+}
+
+.topbar button,
+.topbar input,
+.topbar .search-box,
+.topbar .tag {
+  -webkit-app-region: no-drag;
+}
+
+.topbar-pin {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+.topbar-pin.active {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .topbar-spacer {
@@ -327,7 +347,8 @@ textarea {
 
 .search-box {
   position: relative;
-  width: min(520px, 46vw);
+  width: min(460px, 38vw);
+  min-width: 240px;
 }
 
 .search-box .search-icon {

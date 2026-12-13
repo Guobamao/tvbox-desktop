@@ -117,12 +117,35 @@ function windowBgColor(): string {
   return nativeTheme.shouldUseDarkColors ? '#111318' : '#ffffff'
 }
 
-function applyNativeTheme(mode: ThemeMode = 'system'): void {
-  nativeTheme.themeSource = mode
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setBackgroundColor(windowBgColor())
+function titleBarOverlayOptions(dark = nativeTheme.shouldUseDarkColors): {
+  color: string
+  symbolColor: string
+  height: number
+} {
+  return {
+    color: '#00000000',
+    symbolColor: dark ? '#f0f2f5' : '#1f2329',
+    height: 55
   }
 }
+
+function syncWindowTheme(darkOverride?: boolean): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const dark = darkOverride ?? nativeTheme.shouldUseDarkColors
+  mainWindow.setBackgroundColor(dark ? '#111318' : '#ffffff')
+  if (process.platform === 'win32') {
+    mainWindow.setTitleBarOverlay(titleBarOverlayOptions(dark))
+  }
+}
+
+function applyNativeTheme(mode: ThemeMode = 'system'): void {
+  nativeTheme.themeSource = mode
+  syncWindowTheme()
+}
+
+nativeTheme.on('updated', () => {
+  syncWindowTheme()
+})
 
 async function createWindow(): Promise<void> {
   const settings = await getSettings()
@@ -137,6 +160,12 @@ async function createWindow(): Promise<void> {
     // 根据当前主题设置启动底色，避免瞬间白屏/黑屏闪烁
     backgroundColor: windowBgColor(),
     autoHideMenuBar: true,
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: titleBarOverlayOptions()
+        }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -196,11 +225,22 @@ function registerIpc(): void {
     if (!/^https?:\/\//i.test(url)) throw new Error('仅支持打开 http/https 链接')
     await shell.openExternal(url)
   })
+  ipcMain.handle(IPC.windowGetAlwaysOnTop, () =>
+    Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isAlwaysOnTop())
+  )
+  ipcMain.handle(IPC.windowSetAlwaysOnTop, (_e, flag: boolean) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.setAlwaysOnTop(Boolean(flag))
+    return mainWindow.isAlwaysOnTop()
+  })
+  ipcMain.on(IPC.windowSyncTheme, (_e, resolved: 'light' | 'dark') => {
+    syncWindowTheme(resolved === 'dark')
+  })
 
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, async (_e, patch) => {
+    if (patch && 'theme' in patch) applyNativeTheme(patch.theme)
     const next = await saveSettings(patch)
-    if (patch && 'theme' in patch) applyNativeTheme(next.theme)
     if (patch && 'homeSites' in patch) {
       clearHomeCache()
       clearCategoryCache()

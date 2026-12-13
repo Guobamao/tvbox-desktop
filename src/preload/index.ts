@@ -39,6 +39,12 @@ const api = {
   startupUpdate: (): Promise<AvailableAppUpdate | null> => ipcRenderer.invoke(IPC.appStartupUpdate),
   dismissStartupUpdate: (): void => ipcRenderer.send(IPC.appDismissStartupUpdate),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke(IPC.openExternal, url),
+  window: {
+    getAlwaysOnTop: (): Promise<boolean> => ipcRenderer.invoke(IPC.windowGetAlwaysOnTop),
+    setAlwaysOnTop: (flag: boolean): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.windowSetAlwaysOnTop, flag),
+    syncTheme: (resolved: 'light' | 'dark'): void => ipcRenderer.send(IPC.windowSyncTheme, resolved)
+  },
 
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.settingsGet),

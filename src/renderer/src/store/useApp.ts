@@ -967,6 +967,7 @@ function applyTheme(settings: AppSettings): void {
   const root = document.documentElement
   const resolved = resolveThemeMode(settings.theme)
   root.dataset.theme = resolved
+  window.api.window.syncTheme(resolved)
   if (settings.accent) {
     root.style.setProperty('--accent', settings.accent)
     root.style.setProperty('--accent-hover', shade(settings.accent, resolved === 'dark' ? 10 : -12))
