@@ -1,5 +1,5 @@
 import Artplayer from 'artplayer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import type {
   DanmakuAnimeOption,
@@ -25,6 +25,19 @@ function originalPlayhead(art: Artplayer | null): number {
   return toOriginalHlsTime(art?.currentTime || 0, getHlsTimeCuts(art))
 }
 
+function centerActiveInBox(box: HTMLElement | null, selector: string, resetIfMissing = false): void {
+  if (!box) return
+  const active = box.querySelector<HTMLElement>(selector)
+  if (!active) {
+    if (resetIfMissing) box.scrollTop = 0
+    return
+  }
+  const bRect = box.getBoundingClientRect()
+  const aRect = active.getBoundingClientRect()
+  const top = box.scrollTop + (aRect.top - bRect.top) - (box.clientHeight - aRect.height) / 2
+  box.scrollTop = Math.max(0, top)
+}
+
 export function Player(): JSX.Element {
   const params = useParams()
   const siteKey = params.siteKey ?? ''
@@ -45,6 +58,9 @@ export function Player(): JSX.Element {
   const recordHistory = useApp((s) => s.recordHistory)
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const episodeListRef = useRef<HTMLDivElement>(null)
+  const dmAnimeListRef = useRef<HTMLDivElement>(null)
+  const dmEpListRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
   /** 同一集播放失败时最多自动切一次线路，避免循环切线 */
   const autoSwitchedEpRef = useRef('')
@@ -89,6 +105,8 @@ export function Player(): JSX.Element {
     count: number
     source: string
     label: string
+    animeId?: string
+    episodeId?: string
     error?: string
   }>({ count: 0, source: '', label: '' })
   const [dmModalOpen, setDmModalOpen] = useState(false)
@@ -99,6 +117,7 @@ export function Player(): JSX.Element {
   const [dmUrlInput, setDmUrlInput] = useState('')
   const [dmActionBusy, setDmActionBusy] = useState(false)
   const [epReversed, setEpReversed] = useState(false)
+  const [sideCollapsed, setSideCollapsed] = useState(false)
 
   const detail = details[detailKey(siteKey, vodId)]
   const site = sites.find((s) => s.key === siteKey)
@@ -119,6 +138,8 @@ export function Player(): JSX.Element {
     let alive = true
     setLoading(true)
     setError('')
+    setDmAnimes([])
+    setDmSelectedAnimeId('')
     loadDetail(siteKey, vodId)
       .then(() => {
         if (alive) setLoading(false)
@@ -402,6 +423,8 @@ export function Player(): JSX.Element {
       count: res.items.length,
       source: res.source,
       label,
+      animeId: res.ok ? res.animeId : undefined,
+      episodeId: res.ok ? res.episodeId : undefined,
       error: res.ok ? undefined : res.error
     })
   }, [playbackPath])
@@ -456,14 +479,15 @@ export function Player(): JSX.Element {
     }
   }, [detail?.vod_name, episode?.url, episode?.name, epIndex, siteKey, vodId, applyDanmakuResult, notify, dismiss])
 
-  const runDmSearch = useCallback(async (kw: string): Promise<void> => {
+  const runDmSearch = useCallback(async (kw: string, preferredAnimeId?: string): Promise<void> => {
     const q = kw.trim()
     if (!q) return
     setDmSearching(true)
     try {
       const list = await window.api.danmaku.search(q)
       setDmAnimes(list)
-      setDmSelectedAnimeId(list[0]?.id ?? '')
+      const hit = preferredAnimeId ? list.find((a) => a.id === preferredAnimeId) : undefined
+      setDmSelectedAnimeId(hit?.id ?? list[0]?.id ?? '')
     } catch (err) {
       notify(`弹幕搜索失败：${(err as Error).message}`, 'danger')
     } finally {
@@ -475,8 +499,14 @@ export function Player(): JSX.Element {
     const kw = detail?.vod_name?.trim() ?? ''
     setDmKeyword(kw)
     setDmModalOpen(true)
-    if (kw && !dmAnimes.length) void runDmSearch(kw)
-  }, [detail?.vod_name, dmAnimes.length, runDmSearch])
+    if (dmAnimes.length) {
+      if (dmInfo.animeId && dmAnimes.some((a) => a.id === dmInfo.animeId)) {
+        setDmSelectedAnimeId(dmInfo.animeId)
+      }
+      return
+    }
+    if (kw) void runDmSearch(kw, dmInfo.animeId)
+  }, [detail?.vod_name, dmAnimes, dmInfo.animeId, runDmSearch])
 
   const pickDmEpisode = useCallback(
     async (anime: DanmakuAnimeOption, epId: string, epTitle: string): Promise<void> => {
@@ -606,6 +636,27 @@ export function Player(): JSX.Element {
     return i !== lineIndex && (isDirectMedia(first) || isNetdiskUri(first)) ? i : -1
   }, [direct, detail, lineIndex])
 
+  // 进播放页、切集、切换正倒序或重新展开侧栏时，自动把右侧选集框内当前高亮集滚动到视野居中
+  useLayoutEffect(() => {
+    if (sideCollapsed) return
+    const center = (): void => centerActiveInBox(episodeListRef.current, '.episode.active')
+    center()
+    const raf = requestAnimationFrame(center)
+    return () => cancelAnimationFrame(raf)
+  }, [lineIndex, epIndex, epReversed, sideCollapsed, line?.episodes.length])
+
+  // 打开弹幕弹窗、加载搜索结果或切换剧目时，居中定位已加载的剧目与集数；切到未匹配剧目时停在顶部
+  useLayoutEffect(() => {
+    if (!dmModalOpen) return
+    const syncScroll = (): void => {
+      centerActiveInBox(dmAnimeListRef.current, '.chip.active')
+      centerActiveInBox(dmEpListRef.current, '.episode.active', true)
+    }
+    syncScroll()
+    const raf = requestAnimationFrame(syncScroll)
+    return () => cancelAnimationFrame(raf)
+  }, [dmModalOpen, dmSelectedAnimeId, dmInfo.animeId, dmInfo.episodeId, dmAnimes])
+
   if (loading && !detail) {
     return (
       <div className="page">
@@ -679,16 +730,27 @@ export function Player(): JSX.Element {
         </span>
       </div>
 
-      <div className="player-layout">
+      <div className={`player-layout ${sideCollapsed ? 'side-collapsed' : ''}`}>
         <div className="player-main">
-          <div className="player-stage">
-            <div ref={containerRef} className="player-stage-inner" />
-            {resolving ? (
-              <div className="player-stage-note">
-                <span className="spin" />
-                这条线路给的不是直链，正在换播放地址…
-              </div>
-            ) : null}
+          <div className="player-stage-wrap">
+            <div className="player-stage">
+              <div ref={containerRef} className="player-stage-inner" />
+              {resolving ? (
+                <div className="player-stage-note">
+                  <span className="spin" />
+                  这条线路给的不是直链，正在换播放地址…
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="player-side-toggle"
+              aria-label={sideCollapsed ? '展开右侧选集面板' : '收起右侧选集面板'}
+              title={sideCollapsed ? '展开选集面板' : '收起选集面板'}
+              onClick={() => setSideCollapsed((v) => !v)}
+            >
+              <Icon name={sideCollapsed ? 'chevron-left' : 'chevron-right'} size={12} />
+            </button>
           </div>
 
           {!resolving && resolveNote ? (
@@ -812,7 +874,8 @@ export function Player(): JSX.Element {
           </button>
         </div>
 
-        <aside className="player-side">
+        <div className="player-side-wrap" aria-hidden={sideCollapsed}>
+          <aside className="player-side">
           <div className="player-side-head">
             <Poster src={detail.vod_pic} name={detail.vod_name} className="poster-side" />
             <div>
@@ -881,7 +944,7 @@ export function Player(): JSX.Element {
             ) : null}
           </div>
 
-          <div className="player-episodes">
+          <div ref={episodeListRef} className="player-episodes">
             {shownEpisodes.map((ep) => (
               <button
                 key={`${ep.index}-${ep.url}`}
@@ -894,7 +957,8 @@ export function Player(): JSX.Element {
               </button>
             ))}
           </div>
-        </aside>
+          </aside>
+        </div>
       </div>
 
       {dmModalOpen ? (
@@ -942,7 +1006,7 @@ export function Player(): JSX.Element {
 
             {dmAnimes.length ? (
               <>
-                <div className="chips" style={{ marginBottom: 10, maxHeight: 84, overflowY: 'auto' }}>
+                <div ref={dmAnimeListRef} className="chips" style={{ marginBottom: 10, maxHeight: 84, overflowY: 'auto' }}>
                   {dmAnimes.map((a) => (
                     <button
                       key={`${a.source}-${a.id}`}
@@ -960,6 +1024,7 @@ export function Player(): JSX.Element {
                   if (!chosen) return null
                   return (
                     <div
+                      ref={dmEpListRef}
                       style={{
                         display: 'grid',
                         gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))',
@@ -970,18 +1035,25 @@ export function Player(): JSX.Element {
                         marginBottom: 12
                       }}
                     >
-                      {chosen.episodes.map((ep) => (
-                        <button
-                          key={ep.id}
-                          type="button"
-                          className="episode episode-sm"
-                          disabled={dmActionBusy}
-                          title={ep.title}
-                          onClick={() => void pickDmEpisode(chosen, ep.id, ep.title)}
-                        >
-                          {ep.title}
-                        </button>
-                      ))}
+                      {chosen.episodes.map((ep) => {
+                        const isMatchedEp = Boolean(
+                          dmInfo.episodeId &&
+                            ep.id === dmInfo.episodeId &&
+                            (!dmInfo.animeId || chosen.id === dmInfo.animeId)
+                        )
+                        return (
+                          <button
+                            key={ep.id}
+                            type="button"
+                            className={`episode episode-sm ${isMatchedEp ? 'active' : ''}`}
+                            disabled={dmActionBusy}
+                            title={ep.title}
+                            onClick={() => void pickDmEpisode(chosen, ep.id, ep.title)}
+                          >
+                            {ep.title}
+                          </button>
+                        )
+                      })}
                     </div>
                   )
                 })()}
