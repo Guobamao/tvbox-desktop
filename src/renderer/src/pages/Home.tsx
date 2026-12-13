@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
@@ -64,14 +64,16 @@ export function Home(): JSX.Element {
     if (!categories.length && !categoriesLoading) void loadCategories()
   }, [selectedSite, categories.length, categoriesLoading, loadCategories])
 
-  // 返回首页时恢复上次滚动位置
-  useEffect(() => {
+  // 在 DOM 卸载前同步记录滚动位置，并在返回首页绘制前同步恢复，避免卸载后容器高度坍塌把 scrollTop 归零覆盖
+  useLayoutEffect(() => {
     const container = document.querySelector('.app-content')
     if (!container) return
+    let alive = true
     if (savedHomeScroll > 0) {
       const target = savedHomeScroll
+      container.scrollTop = target
       requestAnimationFrame(() => {
-        container.scrollTop = target
+        if (alive) container.scrollTop = target
       })
     }
     const onScroll = (): void => {
@@ -79,6 +81,7 @@ export function Home(): JSX.Element {
     }
     container.addEventListener('scroll', onScroll, { passive: true })
     return () => {
+      alive = false
       savedHomeScroll = container.scrollTop
       container.removeEventListener('scroll', onScroll)
     }

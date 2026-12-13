@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
@@ -13,6 +13,24 @@ interface PreviewInfo {
   pic?: string
   remarks?: string
   score?: string
+}
+
+/** 同一部片往返播放页时记忆选集线路、正倒序与选集容器滚动位置 */
+const savedDetailUi = {
+  key: '',
+  lineIndex: 0,
+  reversed: false,
+  episodeScrollTop: 0
+}
+
+/** 仅滚动指定容器，将目标元素置于其垂直居中位置，不拉动外层页面 */
+function centerChildInScrollBox(container: HTMLElement | null, child: HTMLElement | null): void {
+  if (!container || !child) return
+  const cRect = container.getBoundingClientRect()
+  const tRect = child.getBoundingClientRect()
+  const targetTop =
+    container.scrollTop + (tRect.top - cRect.top) - (container.clientHeight - tRect.height) / 2
+  container.scrollTop = Math.max(0, targetTop)
 }
 
 export function Detail(): JSX.Element {
@@ -47,9 +65,10 @@ export function Detail(): JSX.Element {
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [lineIndex, setLineIndex] = useState(0)
+  const [lineIndex, setLineIndex] = useState(() => (savedDetailUi.key === key ? savedDetailUi.lineIndex : 0))
   const [descOpen, setDescOpen] = useState(false)
-  const [reversed, setReversed] = useState(false)
+  const [reversed, setReversed] = useState(() => (savedDetailUi.key === key ? savedDetailUi.reversed : false))
+  const episodeGridRef = useRef<HTMLDivElement | null>(null)
 
   /**
    * 点进来的那张卡上其实已经有片名、海报、备注了 —— 先拿它把详情页画出来。
@@ -80,6 +99,10 @@ export function Detail(): JSX.Element {
     return null
   }, [crossResults, favorites, history, siteKey, vodId])
 
+  useLayoutEffect(() => {
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+  }, [siteKey, vodId])
+
   useEffect(() => {
     let alive = true
     setLoading(true)
@@ -89,8 +112,23 @@ export function Detail(): JSX.Element {
     loadDetail(siteKey, vodId)
       .then((d) => {
         if (!alive) return
-        // 默认选中第一条「地址看起来能直接播」的线路，避免落到分享页上黑屏
-        setLineIndex(pickPlayableLine(d.lines))
+        // 优先选中上次观看记录对应的线路；其次保留同片返回时的线路；最后选可直播线路
+        let nextLine = pickPlayableLine(d.lines)
+        const curHistory = useApp.getState().history
+        let matchedHistoryLine = -1
+        for (const g of curHistory) {
+          const hit = g.items.find((i) => i.siteKey === siteKey && i.vodId === vodId)
+          if (hit && hit.lineIndex >= 0 && hit.lineIndex < d.lines.length) {
+            matchedHistoryLine = hit.lineIndex
+            break
+          }
+        }
+        if (matchedHistoryLine >= 0) {
+          nextLine = matchedHistoryLine
+        } else if (savedDetailUi.key === key && savedDetailUi.lineIndex >= 0 && savedDetailUi.lineIndex < d.lines.length) {
+          nextLine = savedDetailUi.lineIndex
+        }
+        setLineIndex(nextLine)
         setLoading(false)
       })
       .catch((err: Error) => {
@@ -133,6 +171,45 @@ export function Detail(): JSX.Element {
     }
     return null
   }, [history, detail, siteKey, vodId, lineIndex])
+
+  useEffect(() => {
+    savedDetailUi.key = key
+    savedDetailUi.lineIndex = lineIndex
+    savedDetailUi.reversed = reversed
+  }, [key, lineIndex, reversed])
+
+  // 选集容器定位：有高亮「继续播放」集数时自动滚动居中；无历史时恢复上次选集滚动位置
+  useLayoutEffect(() => {
+    const grid = episodeGridRef.current
+    if (!grid || !episodes.length) return
+    let alive = true
+    const activeEl = grid.querySelector<HTMLElement>('.episode.active')
+    if (activeEl) {
+      centerChildInScrollBox(grid, activeEl)
+      requestAnimationFrame(() => {
+        if (alive) centerChildInScrollBox(grid, grid.querySelector<HTMLElement>('.episode.active'))
+      })
+    } else if (savedDetailUi.key === key && savedDetailUi.lineIndex === lineIndex && savedDetailUi.episodeScrollTop > 0) {
+      const target = savedDetailUi.episodeScrollTop
+      grid.scrollTop = target
+      requestAnimationFrame(() => {
+        if (alive) grid.scrollTop = target
+      })
+    }
+    const onScroll = (): void => {
+      savedDetailUi.key = key
+      savedDetailUi.lineIndex = lineIndex
+      savedDetailUi.episodeScrollTop = grid.scrollTop
+    }
+    grid.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      alive = false
+      savedDetailUi.key = key
+      savedDetailUi.lineIndex = lineIndex
+      savedDetailUi.episodeScrollTop = grid.scrollTop
+      grid.removeEventListener('scroll', onScroll)
+    }
+  }, [key, lineIndex, reversed, resumeInfo?.lineIndex, resumeInfo?.epIndex, episodes.length])
 
   if (loading && !detail) {
     return (
@@ -359,7 +436,10 @@ export function Detail(): JSX.Element {
               </div>
             ) : null}
 
-            <div className={`episode-grid ${episodes.some((e) => e.name.length > 18) ? 'episode-grid-wide' : ''}`}>
+            <div
+              ref={episodeGridRef}
+              className={`episode-grid ${episodes.some((e) => e.name.length > 18) ? 'episode-grid-wide' : ''}`}
+            >
               {episodes.map((ep) => {
                 const isResume =
                   resumeInfo?.lineIndex === lineIndex && resumeInfo.epIndex === ep.index
