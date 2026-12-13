@@ -187,14 +187,168 @@ function marginToArea(margin?: DanmukuOption['margin']): DanmakuSettings['area']
   return undefined
 }
 
-/** 运行时向已挂载的 Artplayer 实例注入或切换弹幕列表，不重建视频流 */
+const DANMAKU_WINDOW_SPAN = 90
+const DANMAKU_WINDOW_PREFETCH = 15
+const DANMAKU_SMALL_THRESHOLD = 800
+const DANMAKU_WINDOW_MAX_ITEMS = 1200
+
+function lowerBoundDanmaku(items: readonly DanmakuItem[], targetTime: number): number {
+  let lo = 0
+  let hi = items.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (items[mid].time < targetTime) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function sliceDanmakuWindow(
+  items: readonly DanmakuItem[],
+  startSec: number,
+  endSec: number,
+  maxItems = DANMAKU_WINDOW_MAX_ITEMS
+): DanmakuItem[] {
+  const lo = lowerBoundDanmaku(items, startSec)
+  const hi = lowerBoundDanmaku(items, endSec)
+  const count = hi - lo
+  if (count <= 0) return []
+  if (count <= maxItems) return items.slice(lo, hi)
+  const step = count / maxItems
+  const out: DanmakuItem[] = []
+  for (let i = 0; i < maxItems; i++) {
+    out.push(items[lo + Math.floor(i * step)])
+  }
+  return out
+}
+
+function ensureSortedDanmaku(items: DanmakuItem[]): DanmakuItem[] {
+  for (let i = 1; i < items.length; i++) {
+    if (items[i].time < items[i - 1].time) {
+      return [...items].sort((a, b) => a.time - b.time)
+    }
+  }
+  return items
+}
+
+interface DanmakuWindowManager {
+  replace: (items: DanmakuItem[]) => void
+  syncTime: (t: number, isSeek: boolean) => void
+  destroy: () => void
+}
+
+const danmakuManagers = new WeakMap<Artplayer, DanmakuWindowManager>()
+
+function attachDanmakuWindowManager(
+  art: Artplayer,
+  onLoaded?: (count: number) => void
+): DanmakuWindowManager {
+  let allItems: DanmakuItem[] = []
+  let windowStart = 0
+  let windowEnd = 0
+  let gen = 0
+  let loading = false
+  let destroyed = false
+
+  const getPlugin = (): DanmukuPlugin | undefined =>
+    (art.plugins as Record<string, unknown>)['artplayerPluginDanmuku'] as DanmukuPlugin | undefined
+
+  const resetToWindow = (t: number, notifyTotal: boolean): void => {
+    const plugin = getPlugin()
+    if (!plugin?.load || destroyed) return
+    const curGen = ++gen
+    if (allItems.length <= DANMAKU_SMALL_THRESHOLD) {
+      windowStart = 0
+      windowEnd = Infinity
+      loading = true
+      plugin.config({ danmuku: allItems })
+      void Promise.resolve(plugin.load())
+        .then(() => {
+          if (!destroyed && curGen === gen && notifyTotal) onLoaded?.(allItems.length)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (curGen === gen) loading = false
+        })
+      return
+    }
+    const start = Math.max(0, t - 1)
+    const end = start + DANMAKU_WINDOW_SPAN
+    windowStart = start
+    windowEnd = end
+    const chunk = sliceDanmakuWindow(allItems, start, end)
+    loading = true
+    plugin.config({ danmuku: chunk })
+    void Promise.resolve(plugin.load())
+      .then(() => {
+        if (!destroyed && curGen === gen && notifyTotal) onLoaded?.(allItems.length)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (curGen === gen) loading = false
+      })
+  }
+
+  const appendNextWindow = (): void => {
+    const plugin = getPlugin() as (DanmukuPlugin & { load?: (items?: DanmakuItem[]) => Promise<unknown> | void }) | undefined
+    if (!plugin?.load || destroyed || loading || !Number.isFinite(windowEnd)) return
+    const curGen = gen
+    const start = windowEnd
+    const end = start + DANMAKU_WINDOW_SPAN
+    windowEnd = end
+    const chunk = sliceDanmakuWindow(allItems, start, end)
+    if (!chunk.length) return
+    loading = true
+    void Promise.resolve(plugin.load(chunk))
+      .catch(() => undefined)
+      .finally(() => {
+        if (curGen === gen) loading = false
+      })
+  }
+
+  const mgr: DanmakuWindowManager = {
+    replace(items: DanmakuItem[]) {
+      allItems = ensureSortedDanmaku(items)
+      resetToWindow(art.currentTime || 0, true)
+    },
+    syncTime(t: number, isSeek: boolean) {
+      if (destroyed || loading || allItems.length <= DANMAKU_SMALL_THRESHOLD) return
+      if (!Number.isFinite(t) || t < 0) return
+      if (t < windowStart || t > windowEnd + 5) {
+        resetToWindow(t, false)
+        return
+      }
+      if (isSeek && t > windowEnd - DANMAKU_WINDOW_PREFETCH) {
+        resetToWindow(t, false)
+        return
+      }
+      if (t >= windowEnd - DANMAKU_WINDOW_PREFETCH) {
+        appendNextWindow()
+      }
+    },
+    destroy() {
+      destroyed = true
+      gen++
+      allItems = []
+    }
+  }
+
+  danmakuManagers.set(art, mgr)
+  return mgr
+}
+
+/** 运行时向已挂载的 Artplayer 实例注入或切换弹幕列表（按时间窗口分片，不阻塞主线程） */
 export function loadArtDanmaku(art: Artplayer | null, items: DanmakuItem[]): void {
   if (!art) return
+  const mgr = danmakuManagers.get(art)
+  if (mgr) {
+    mgr.replace(items)
+    return
+  }
   const plugin = (art.plugins as Record<string, unknown>)['artplayerPluginDanmuku'] as
     | DanmukuPlugin
     | undefined
   if (!plugin?.load) return
-  // 必须先更新 config 再无参 load()，才会清空旧队列并替换，避免旧弹幕残留叠加
   plugin.config({ danmuku: items })
   void plugin.load()
 }
@@ -275,7 +429,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
       ? {
           plugins: [
             artplayerPluginDanmuku({
-              danmuku: opts.danmaku.items ?? [],
+              danmuku: [],
               emitter: false,
               visible: opts.danmaku.settings.enabled,
               opacity: opts.danmaku.settings.opacity,
@@ -689,11 +843,13 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
   if (!opts.live && opts.danmaku) {
     const { onLoaded, onSettingsChange: onChange } = opts.danmaku
     const bus = art as unknown as { on: (event: string, cb: (arg?: unknown) => void) => void }
-    if (onLoaded) {
-      bus.on('artplayerPluginDanmuku:loaded', (queue) => {
-        if (Array.isArray(queue)) onLoaded(queue.length)
-      })
+    const dmMgr = attachDanmakuWindowManager(art, onLoaded)
+    if (opts.danmaku.items?.length) {
+      dmMgr.replace(opts.danmaku.items)
     }
+    art.on('video:timeupdate', () => dmMgr.syncTime(art.currentTime || 0, false))
+    art.on('video:seeked', () => dmMgr.syncTime(art.currentTime || 0, true))
+    art.on('destroy', () => dmMgr.destroy())
     // 同步用户在播放器内调整的弹幕开关与样式偏好到持久化设置
     if (onChange) {
       bus.on('artplayerPluginDanmuku:hide', () => onChange({ enabled: false }))
