@@ -14,6 +14,8 @@ export type IconName =
   | 'settings'
   | 'chevron-left'
   | 'chevron-right'
+  | 'arrow-up'
+  | 'arrow-down'
   | 'refresh'
   | 'plus'
   | 'trash'
@@ -73,6 +75,8 @@ const PATHS: Record<IconName, JSX.Element> = {
   ),
   'chevron-left': <path d="m15 18-6-6 6-6" />,
   'chevron-right': <path d="m9 18 6-6-6-6" />,
+  'arrow-up': <path d="M12 19V5m-7 7 7-7 7 7" />,
+  'arrow-down': <path d="M12 5v14m7-7-7 7-7-7" />,
   refresh: (
     <>
       <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" />
