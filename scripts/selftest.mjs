@@ -467,6 +467,24 @@ const danmakuButtonText = `Array.from(document.querySelectorAll('.player-bar but
   .find(text => text.startsWith('弹幕'))`
 check('弹幕按钮在匹配完成后只显示弹幕', await waitFor(danmakuButtonText, (text) => text === '弹幕', 2000), '弹幕')
 check('点播开始时有弹幕匹配提示', await evalJs("window.selftestPlaybackToasts.includes('正在匹配本集弹幕…')"), true)
+
+// 弹幕匹配弹窗自动定位高亮 & 播放器右侧面板展开/收缩
+await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.trim().startsWith('弹幕'))?.click()")
+check('打开弹幕匹配弹窗并自动高亮当前已匹配剧目与集数', await waitFor(
+  "Boolean(document.querySelector('.modal-card .chip.active') && document.querySelector('.modal-card .episode.active'))",
+  (v) => v === true,
+  8000
+), true)
+await evalJs("document.querySelector('.modal-card .modal-head button')?.click()")
+await sleep(100)
+check('默认展开播放页右侧选集面板', await evalJs("!document.querySelector('.player-layout')?.classList.contains('side-collapsed')"), true)
+await evalJs("document.querySelector('.player-side-toggle')?.click()")
+await sleep(120)
+check('点击交界处把手后收起右侧选集面板', await evalJs("Boolean(document.querySelector('.player-layout.side-collapsed'))"), true)
+await evalJs("document.querySelector('.player-side-toggle')?.click()")
+await sleep(120)
+check('再次点击把手后恢复展开右侧选集面板', await evalJs("!document.querySelector('.player-layout')?.classList.contains('side-collapsed')"), true)
+
 await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
 check('下一集复用相同播放地址时提示本集结果', await waitFor(
   playbackToasts, (texts) => texts.includes('已加载 3 条弹幕') && texts.filter((text) => text === firstToasts[1]).length >= 2, 25000
@@ -1165,6 +1183,67 @@ check('顶部搜索框聚焦弹出最近搜索下拉面板', await evalJs("docum
 await evalJs("document.querySelector('.search-history-pop .search-history-clear')?.click()")
 await sleep(150)
 check('清空搜索历史后本地存储归零', await evalJs("JSON.parse(localStorage.getItem('tvbox_search_history') || '[]').length"), 0)
+
+console.log('\n[16/16] 窗口置顶、搜索页回顶/到底按钮与滚动位置记忆')
+check('顶部栏存在窗口置顶图钉按钮且默认未置顶', await evalJs("document.querySelector('.topbar-pin')?.getAttribute('aria-pressed')"), 'false')
+await evalJs("document.querySelector('.topbar-pin')?.click()")
+check('点击图钉按钮后窗口进入置顶状态', await waitFor(
+  "Promise.all([window.api.window.getAlwaysOnTop(), document.querySelector('.topbar-pin')?.getAttribute('aria-pressed')]).then(([top, pressed]) => top === true && pressed === 'true')",
+  (v) => v === true,
+  3000
+), true)
+await evalJs("document.querySelector('.topbar-pin')?.click()")
+check('再次点击图钉按钮后取消窗口置顶', await waitFor(
+  "Promise.all([window.api.window.getAlwaysOnTop(), document.querySelector('.topbar-pin')?.getAttribute('aria-pressed')]).then(([top, pressed]) => top === false && pressed === 'false')",
+  (v) => v === true,
+  3000
+), true)
+
+await evalJs("location.hash = '#/search?wd=' + encodeURIComponent('自检')")
+await waitFor("document.querySelectorAll('.vod-card').length", (v) => v >= 2, 15000)
+await evalJs(`(() => {
+  const st = document.createElement('style')
+  st.id = 'selftest-search-pad'
+  st.textContent = '.poster-grid { padding-bottom: 1800px !important; }'
+  document.head.appendChild(st)
+  const c = document.querySelector('.app-content')
+  if (c) {
+    c.scrollTop = 600
+    c.dispatchEvent(new Event('scroll'))
+  }
+})()`)
+await sleep(120)
+check('搜索页滚动到中部时回顶与到底按钮均可见', await evalJs(`(() => {
+  const btns = document.querySelectorAll('.scroll-fab-group .scroll-fab-btn')
+  return btns.length === 2 && !btns[0].classList.contains('is-hidden') && !btns[1].classList.contains('is-hidden')
+})()`), true)
+await evalJs("document.querySelector('.scroll-fab-group .scroll-fab-btn[aria-label=\"滚动到底部\"]')?.click()")
+check('点击滚动到底部可直达容器最底端且到底按钮淡出', await waitFor(`(() => {
+  const c = document.querySelector('.app-content')
+  const btn = document.querySelector('.scroll-fab-group .scroll-fab-btn[aria-label="滚动到底部"]')
+  return Boolean(c && btn && Math.abs(c.scrollHeight - c.clientHeight - c.scrollTop) <= 4 && btn.classList.contains('is-hidden'))
+})()`, (v) => v === true, 3000), true)
+await evalJs("document.querySelector('.scroll-fab-group .scroll-fab-btn[aria-label=\"回到顶部\"]')?.click()")
+check('点击回到顶部可直达顶部且回顶按钮淡出', await waitFor(`(() => {
+  const c = document.querySelector('.app-content')
+  const btn = document.querySelector('.scroll-fab-group .scroll-fab-btn[aria-label="回到顶部"]')
+  return Boolean(c && btn && c.scrollTop === 0 && btn.classList.contains('is-hidden'))
+})()`, (v) => v === true, 3000), true)
+await evalJs(`(() => {
+  const c = document.querySelector('.app-content')
+  if (c) { c.scrollTop = 420; c.dispatchEvent(new Event('scroll')) }
+})()`)
+await sleep(80)
+await evalJs("document.querySelector('.vod-card')?.click()")
+await waitFor("location.hash", (h) => String(h).includes('/detail/'), 5000)
+await evalJs("history.back()")
+await waitFor("location.hash", (h) => String(h).includes('/search?wd='), 5000)
+check('从详情页返回聚合搜索页后恢复之前的滚动位置', await waitFor(
+  "(() => { const c = document.querySelector('.app-content'); return c ? c.scrollTop : 0 })()",
+  (top) => Number(top) >= 350,
+  3000
+), (top) => Number(top) >= 350)
+await evalJs("document.getElementById('selftest-search-pad')?.remove()")
 
 const failed = checks.filter((c) => !c.pass)
 console.log(`\n结果：${checks.length - failed.length}/${checks.length} 通过`)
