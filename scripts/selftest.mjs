@@ -478,12 +478,14 @@ check('打开弹幕匹配弹窗并自动高亮当前已匹配剧目与集数', a
 await evalJs("document.querySelector('.modal-card .modal-head button')?.click()")
 await sleep(100)
 check('默认展开播放页右侧选集面板', await evalJs("!document.querySelector('.player-layout')?.classList.contains('side-collapsed')"), true)
-await evalJs("document.querySelector('.player-side-toggle')?.click()")
+check('展开状态不显示下方展开选集按钮', await evalJs("!document.querySelector('.player-side-expand')"), true)
+await evalJs("document.querySelector('.player-side-collapse')?.click()")
 await sleep(120)
-check('点击交界处把手后收起右侧选集面板', await evalJs("Boolean(document.querySelector('.player-layout.side-collapsed'))"), true)
-await evalJs("document.querySelector('.player-side-toggle')?.click()")
+check('点击面板右上角按钮后收起右侧选集面板', await evalJs("Boolean(document.querySelector('.player-layout.side-collapsed'))"), true)
+check('折叠状态在播放器下方显示展开选集按钮', await evalJs("Boolean(document.querySelector('.player-side-expand'))"), true)
+await evalJs("document.querySelector('.player-side-expand')?.click()")
 await sleep(120)
-check('再次点击把手后恢复展开右侧选集面板', await evalJs("!document.querySelector('.player-layout')?.classList.contains('side-collapsed')"), true)
+check('点击下方展开选集按钮后恢复展开右侧选集面板', await evalJs("!document.querySelector('.player-layout')?.classList.contains('side-collapsed')"), true)
 
 await evalJs("[...document.querySelectorAll('.player-bar button')].find(b => b.textContent.includes('下一集')).click()")
 check('下一集复用相同播放地址时提示本集结果', await waitFor(

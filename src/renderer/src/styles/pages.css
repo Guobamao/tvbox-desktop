@@ -1333,41 +1333,6 @@
   gap: var(--gap);
 }
 
-.player-stage-wrap {
-  position: relative;
-}
-
-.player-side-toggle {
-  position: absolute;
-  top: 50%;
-  right: -17px;
-  transform: translateY(-50%);
-  z-index: 12;
-  width: 14px;
-  height: 52px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-3);
-  box-shadow: var(--shadow-1);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition:
-    color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    background var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
-}
-
-.player-side-toggle:hover {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  box-shadow: var(--shadow-2);
-}
-
 .player-stage {
   position: relative;
   width: 100%;
@@ -1507,6 +1472,12 @@
   gap: 10px;
   align-items: flex-start;
   min-width: 0;
+}
+
+.player-side-collapse {
+  width: 26px;
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .player-side-label {

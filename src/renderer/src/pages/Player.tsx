@@ -792,25 +792,14 @@ export function Player(): JSX.Element {
 
       <div className={`player-layout ${sideCollapsed ? 'side-collapsed' : ''}`}>
         <div className="player-main">
-          <div className="player-stage-wrap">
-            <div className="player-stage">
-              <div ref={containerRef} className="player-stage-inner" />
-              {resolving ? (
-                <div className="player-stage-note">
-                  <span className="spin" />
-                  这条线路给的不是直链，正在换播放地址…
-                </div>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="player-side-toggle"
-              aria-label={sideCollapsed ? '展开右侧选集面板' : '收起右侧选集面板'}
-              title={sideCollapsed ? '展开选集面板' : '收起选集面板'}
-              onClick={() => setSideCollapsed((v) => !v)}
-            >
-              <Icon name={sideCollapsed ? 'chevron-left' : 'chevron-right'} size={12} />
-            </button>
+          <div className="player-stage">
+            <div ref={containerRef} className="player-stage-inner" />
+            {resolving ? (
+              <div className="player-stage-note">
+                <span className="spin" />
+                这条线路给的不是直链，正在换播放地址…
+              </div>
+            ) : null}
           </div>
 
           {!resolving && resolveNote ? (
@@ -863,6 +852,17 @@ export function Player(): JSX.Element {
             >
               <Icon name="link" size={13} /> 复制地址
             </button>
+            {sideCollapsed ? (
+              <button
+                type="button"
+                className="btn btn-sm player-side-expand"
+                aria-label="展开右侧选集面板"
+                title="展开选集面板"
+                onClick={() => setSideCollapsed(false)}
+              >
+                <Icon name="chevron-left" size={13} /> 展开选集
+              </button>
+            ) : null}
           </div>
 
           {authError ? (
@@ -938,13 +938,22 @@ export function Player(): JSX.Element {
           <aside className="player-side">
           <div className="player-side-head">
             <Poster src={detail.vod_pic} name={detail.vod_name} className="poster-side" />
-            <div>
+            <div className="grow" style={{ minWidth: 0 }}>
               <div className="player-side-title">{detail.vod_name}</div>
               <div className="text-3 fs-12">{line?.name}</div>
               <div className="text-3 fs-12">
                 第 {epIndex + 1} / {episodes.length} 集
               </div>
             </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost player-side-collapse"
+              aria-label="收起右侧选集面板"
+              title="收起选集面板"
+              onClick={() => setSideCollapsed(true)}
+            >
+              <Icon name="chevron-right" size={14} />
+            </button>
           </div>
 
           <div className="player-sources">
