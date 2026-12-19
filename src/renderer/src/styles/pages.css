@@ -1204,6 +1204,53 @@
 }
 
 /* ---------- 选集 ---------- */
+.ep-group-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ep-group-tab {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+}
+
+.ep-group-tab:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.ep-group-tab.active {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+
+.ep-group-tabs-sm {
+  gap: 5px;
+  max-height: 62px;
+  overflow-y: auto;
+}
+
+.ep-group-tabs-sm .ep-group-tab {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
 .episode-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));

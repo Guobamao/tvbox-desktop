@@ -92,3 +92,49 @@ export function matchEpisodeIndex(
     matched: false
   }
 }
+
+export const EPISODE_GROUP_SIZE = 40
+
+export interface EpisodeGroup<T> {
+  label: string
+  items: T[]
+}
+
+/**
+ * 将剧集列表按每组 40 集切分为区间分组（<= 40 集返回单组，不展示分组栏）。
+ * 倒序时分组顺序与组内集数同步反转（如 100-81、80-41、40-1），方便追更直达最新集。
+ */
+export function buildEpisodeGroups<T>(
+  episodes: readonly T[],
+  reversed: boolean,
+  size = EPISODE_GROUP_SIZE
+): EpisodeGroup<T>[] {
+  if (!episodes.length) return []
+  const groups: EpisodeGroup<T>[] = []
+  for (let i = 0; i < episodes.length; i += size) {
+    const slice = episodes.slice(i, i + size)
+    const start = i + 1
+    const end = i + slice.length
+    if (reversed) {
+      groups.push({
+        label: start === end ? `${end}` : `${end}-${start}`,
+        items: slice.reverse()
+      })
+    } else {
+      groups.push({
+        label: start === end ? `${start}` : `${start}-${end}`,
+        items: slice
+      })
+    }
+  }
+  return reversed ? groups.reverse() : groups
+}
+
+/** 查找包含指定原始集索引的分组下标，未命中时返回 0 */
+export function findEpisodeGroupIndex<T extends { index: number }>(
+  groups: readonly EpisodeGroup<T>[],
+  targetEpIndex: number
+): number {
+  const hit = groups.findIndex((g) => g.items.some((ep) => ep.index === targetEpIndex))
+  return hit >= 0 ? hit : 0
+}

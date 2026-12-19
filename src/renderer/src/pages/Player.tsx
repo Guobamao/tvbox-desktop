@@ -17,7 +17,15 @@ import { detailKey, useApp } from '@/store/useApp'
 import { createArt, getHlsTimeCuts, loadArtDanmaku } from '@/utils/artplayer'
 import { formatBytes, formatClock } from '@/utils/format'
 import { toFilteredHlsTime, toOriginalHlsTime } from '@/utils/hlsAds'
-import { extractEpisodeNumber, isDirectMedia, isNetdiskUri, matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
+import {
+  buildEpisodeGroups,
+  extractEpisodeNumber,
+  findEpisodeGroupIndex,
+  isDirectMedia,
+  isNetdiskUri,
+  matchEpisodeIndex,
+  pickPlayableLine
+} from '@/utils/media'
 
 const PLAYBACK_TOAST_DURATION = 6000
 
@@ -116,7 +124,10 @@ export function Player(): JSX.Element {
   const [dmSelectedAnimeId, setDmSelectedAnimeId] = useState('')
   const [dmUrlInput, setDmUrlInput] = useState('')
   const [dmActionBusy, setDmActionBusy] = useState(false)
+  const [dmEpReversed, setDmEpReversed] = useState(false)
+  const [dmEpGroupIndex, setDmEpGroupIndex] = useState(0)
   const [epReversed, setEpReversed] = useState(false)
+  const [epGroupIndex, setEpGroupIndex] = useState(0)
   const [sideCollapsed, setSideCollapsed] = useState(false)
 
   const detail = details[detailKey(siteKey, vodId)]
@@ -636,16 +647,66 @@ export function Player(): JSX.Element {
     return i !== lineIndex && (isDirectMedia(first) || isNetdiskUri(first)) ? i : -1
   }, [direct, detail, lineIndex])
 
-  // 进播放页、切集、切换正倒序或重新展开侧栏时，自动把右侧选集框内当前高亮集滚动到视野居中
+  const episodes = line?.episodes ?? []
+  const episodeGroups = useMemo(
+    () => buildEpisodeGroups(episodes, epReversed),
+    [episodes, epReversed]
+  )
+
+  useEffect(() => {
+    if (!episodeGroups.length) {
+      setEpGroupIndex(0)
+      return
+    }
+    setEpGroupIndex(findEpisodeGroupIndex(episodeGroups, epIndex))
+  }, [lineIndex, epIndex, epReversed, episodeGroups])
+
+  const safeGroupIndex = Math.min(epGroupIndex, Math.max(0, episodeGroups.length - 1))
+
+  // 进播放页、切集、切换正倒序、切分组或重新展开侧栏时，自动把右侧选集框内当前高亮集滚动到视野居中；切到其他分组时回到顶部
   useLayoutEffect(() => {
     if (sideCollapsed) return
-    const center = (): void => centerActiveInBox(episodeListRef.current, '.episode.active')
+    const center = (): void => centerActiveInBox(episodeListRef.current, '.episode.active', true)
     center()
     const raf = requestAnimationFrame(center)
     return () => cancelAnimationFrame(raf)
-  }, [lineIndex, epIndex, epReversed, sideCollapsed, line?.episodes.length])
+  }, [lineIndex, epIndex, epReversed, safeGroupIndex, sideCollapsed, episodes.length])
 
-  // 打开弹幕弹窗、加载搜索结果或切换剧目时，居中定位已加载的剧目与集数；切到未匹配剧目时停在顶部
+  const dmChosen = useMemo(
+    () => dmAnimes.find((a) => a.id === dmSelectedAnimeId) ?? dmAnimes[0] ?? null,
+    [dmAnimes, dmSelectedAnimeId]
+  )
+  const dmEpGroups = useMemo(
+    () => buildEpisodeGroups(dmChosen?.episodes ?? [], dmEpReversed),
+    [dmChosen, dmEpReversed]
+  )
+
+  useEffect(() => {
+    if (!dmModalOpen) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setDmModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [dmModalOpen])
+
+  useEffect(() => {
+    if (!dmModalOpen || !dmEpGroups.length) {
+      setDmEpGroupIndex(0)
+      return
+    }
+    const matchesAnime = Boolean(dmInfo.episodeId && (!dmInfo.animeId || dmChosen?.id === dmInfo.animeId))
+    if (matchesAnime) {
+      const hit = dmEpGroups.findIndex((g) => g.items.some((ep) => ep.id === dmInfo.episodeId))
+      setDmEpGroupIndex(hit >= 0 ? hit : 0)
+    } else {
+      setDmEpGroupIndex(0)
+    }
+  }, [dmModalOpen, dmChosen?.id, dmEpReversed, dmEpGroups, dmInfo.animeId, dmInfo.episodeId])
+
+  const safeDmGroupIndex = Math.min(dmEpGroupIndex, Math.max(0, dmEpGroups.length - 1))
+
+  // 打开弹幕弹窗、加载搜索结果、切换剧目/分组/正倒序时，居中定位已加载的剧目与集数；切到未匹配剧目或分组时停在顶部
   useLayoutEffect(() => {
     if (!dmModalOpen) return
     const syncScroll = (): void => {
@@ -655,7 +716,7 @@ export function Player(): JSX.Element {
     syncScroll()
     const raf = requestAnimationFrame(syncScroll)
     return () => cancelAnimationFrame(raf)
-  }, [dmModalOpen, dmSelectedAnimeId, dmInfo.animeId, dmInfo.episodeId, dmAnimes])
+  }, [dmModalOpen, dmSelectedAnimeId, dmEpReversed, safeDmGroupIndex, dmInfo.animeId, dmInfo.episodeId, dmAnimes])
 
   if (loading && !detail) {
     return (
@@ -705,8 +766,7 @@ export function Player(): JSX.Element {
     )
   }
 
-  const episodes = line?.episodes ?? []
-  const shownEpisodes = epReversed ? [...episodes].reverse() : episodes
+  const shownEpisodes = episodeGroups[safeGroupIndex]?.items ?? []
   const prev = epIndex > 0 ? epIndex - 1 : -1
   const next = epIndex < episodes.length - 1 ? epIndex + 1 : -1
   const goTo = (index: number): void => {
@@ -944,6 +1004,23 @@ export function Player(): JSX.Element {
             ) : null}
           </div>
 
+          {episodeGroups.length > 1 ? (
+            <div className="ep-group-tabs ep-group-tabs-sm" role="tablist" aria-label="集数分组">
+              {episodeGroups.map((g, i) => (
+                <button
+                  key={g.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === safeGroupIndex}
+                  className={`ep-group-tab ${i === safeGroupIndex ? 'active' : ''}`}
+                  onClick={() => setEpGroupIndex(i)}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <div ref={episodeListRef} className="player-episodes">
             {shownEpisodes.map((ep) => (
               <button
@@ -1019,10 +1096,37 @@ export function Player(): JSX.Element {
                     </button>
                   ))}
                 </div>
-                {(() => {
-                  const chosen = dmAnimes.find((a) => a.id === dmSelectedAnimeId) ?? dmAnimes[0]
-                  if (!chosen) return null
-                  return (
+                {dmChosen ? (
+                  <>
+                    <div className="player-side-label" style={{ marginBottom: 6 }}>
+                      <span>选集</span>
+                      {dmChosen.episodes.length > 1 ? (
+                        <button type="button" className="btn btn-sm" onClick={() => setDmEpReversed((v) => !v)}>
+                          <Icon name="filter" size={12} /> {dmEpReversed ? '正序' : '倒序'}
+                        </button>
+                      ) : null}
+                    </div>
+                    {dmEpGroups.length > 1 ? (
+                      <div
+                        className="ep-group-tabs ep-group-tabs-sm"
+                        role="tablist"
+                        aria-label="弹幕集数分组"
+                        style={{ marginBottom: 8 }}
+                      >
+                        {dmEpGroups.map((g, i) => (
+                          <button
+                            key={g.label}
+                            type="button"
+                            role="tab"
+                            aria-selected={i === safeDmGroupIndex}
+                            className={`ep-group-tab ${i === safeDmGroupIndex ? 'active' : ''}`}
+                            onClick={() => setDmEpGroupIndex(i)}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     <div
                       ref={dmEpListRef}
                       style={{
@@ -1035,11 +1139,11 @@ export function Player(): JSX.Element {
                         marginBottom: 12
                       }}
                     >
-                      {chosen.episodes.map((ep) => {
+                      {(dmEpGroups[safeDmGroupIndex]?.items ?? []).map((ep) => {
                         const isMatchedEp = Boolean(
                           dmInfo.episodeId &&
                             ep.id === dmInfo.episodeId &&
-                            (!dmInfo.animeId || chosen.id === dmInfo.animeId)
+                            (!dmInfo.animeId || dmChosen.id === dmInfo.animeId)
                         )
                         return (
                           <button
@@ -1048,15 +1152,15 @@ export function Player(): JSX.Element {
                             className={`episode episode-sm ${isMatchedEp ? 'active' : ''}`}
                             disabled={dmActionBusy}
                             title={ep.title}
-                            onClick={() => void pickDmEpisode(chosen, ep.id, ep.title)}
+                            onClick={() => void pickDmEpisode(dmChosen, ep.id, ep.title)}
                           >
                             {ep.title}
                           </button>
                         )
                       })}
                     </div>
-                  )
-                })()}
+                  </>
+                ) : null}
               </>
             ) : !dmSearching ? (
               <div className="fs-12 text-3" style={{ marginBottom: 12 }}>

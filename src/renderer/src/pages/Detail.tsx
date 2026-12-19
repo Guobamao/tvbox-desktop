@@ -5,7 +5,7 @@ import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
 import { detailKey, libraryKey, toFavoriteInput, useApp } from '@/store/useApp'
 import { formatBytes, formatClock } from '@/utils/format'
-import { matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
+import { buildEpisodeGroups, findEpisodeGroupIndex, matchEpisodeIndex, pickPlayableLine } from '@/utils/media'
 
 /** 从列表页/收藏/历史里先凑出来的一份「已知信息」，用来把详情页的头几秒填满 */
 interface PreviewInfo {
@@ -143,10 +143,12 @@ export function Detail(): JSX.Element {
   }, [siteKey, vodId, loadDetail])
 
   const line = detail?.lines[lineIndex]
-  const episodes = useMemo(
-    () => (line ? (reversed ? [...line.episodes].reverse() : line.episodes) : []),
-    [line, reversed]
+  const rawEpisodes = line?.episodes ?? []
+  const episodeGroups = useMemo(
+    () => buildEpisodeGroups(rawEpisodes, reversed),
+    [rawEpisodes, reversed]
   )
+  const [epGroupIndex, setEpGroupIndex] = useState(0)
 
   /** 当前影片在观看历史中的最近记录，用于「继续播放」直达上次线路与集数 */
   const resumeInfo = useMemo(() => {
@@ -171,6 +173,21 @@ export function Detail(): JSX.Element {
     }
     return null
   }, [history, detail, siteKey, vodId, lineIndex])
+
+  useEffect(() => {
+    if (!episodeGroups.length) {
+      setEpGroupIndex(0)
+      return
+    }
+    if (resumeInfo?.lineIndex === lineIndex) {
+      setEpGroupIndex(findEpisodeGroupIndex(episodeGroups, resumeInfo.epIndex))
+    } else {
+      setEpGroupIndex(0)
+    }
+  }, [key, lineIndex, reversed, episodeGroups, resumeInfo?.lineIndex, resumeInfo?.epIndex])
+
+  const safeGroupIndex = Math.min(epGroupIndex, Math.max(0, episodeGroups.length - 1))
+  const episodes = episodeGroups[safeGroupIndex]?.items ?? []
 
   useEffect(() => {
     savedDetailUi.key = key
@@ -209,7 +226,7 @@ export function Detail(): JSX.Element {
       savedDetailUi.episodeScrollTop = grid.scrollTop
       grid.removeEventListener('scroll', onScroll)
     }
-  }, [key, lineIndex, reversed, resumeInfo?.lineIndex, resumeInfo?.epIndex, episodes.length])
+  }, [key, lineIndex, reversed, safeGroupIndex, resumeInfo?.lineIndex, resumeInfo?.epIndex, episodes.length])
 
   if (loading && !detail) {
     return (
@@ -431,6 +448,27 @@ export function Detail(): JSX.Element {
                   >
                     {l.name}
                     <span className="chip-count">{l.episodes.length}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {episodeGroups.length > 1 ? (
+              <div className="ep-group-tabs" role="tablist" aria-label="集数分组">
+                {episodeGroups.map((g, i) => (
+                  <button
+                    key={g.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={i === safeGroupIndex}
+                    className={`ep-group-tab ${i === safeGroupIndex ? 'active' : ''}`}
+                    onClick={() => {
+                      savedDetailUi.episodeScrollTop = 0
+                      if (episodeGridRef.current) episodeGridRef.current.scrollTop = 0
+                      setEpGroupIndex(i)
+                    }}
+                  >
+                    {g.label}
                   </button>
                 ))}
               </div>
