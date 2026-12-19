@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '@/store/useApp'
 import { Icon } from './icons'
@@ -16,7 +16,41 @@ export function TopBar(): JSX.Element {
   const [keyword, setKeyword] = useState('')
   const [open, setOpen] = useState(false)
   const [pinned, setPinned] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
   const busy = Object.keys(syncing).length > 0
+
+  // 全局快捷键：Ctrl/Cmd+K 或非输入态按 / 快速聚焦搜索框
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null
+      const inEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+        setOpen(true)
+        return
+      }
+      if (
+        e.key === '/' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !inEditable &&
+        !document.querySelector('.modal-backdrop')
+      ) {
+        e.preventDefault()
+        inputRef.current?.focus()
+        setOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     void window.api.window.getAlwaysOnTop().then(setPinned).catch(() => undefined)
@@ -58,6 +92,7 @@ export function TopBar(): JSX.Element {
           <Icon name="search" size={15} />
         </span>
         <input
+          ref={inputRef}
           value={keyword}
           placeholder="搜索影片、剧集、动漫…（回车聚合全部站点）"
           onFocus={() => setOpen(true)}
@@ -71,6 +106,22 @@ export function TopBar(): JSX.Element {
             else if (e.key === 'Escape') setOpen(false)
           }}
         />
+        {keyword ? (
+          <button
+            type="button"
+            className="search-clear"
+            aria-label="清空搜索词"
+            title="清空"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setKeyword('')
+              setOpen(true)
+              inputRef.current?.focus()
+            }}
+          >
+            <Icon name="close" size={13} />
+          </button>
+        ) : null}
         {open && filteredHistory.length > 0 ? (
           <div
             className="search-history-pop"

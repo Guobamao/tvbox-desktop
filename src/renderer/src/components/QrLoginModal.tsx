@@ -50,6 +50,14 @@ export function QrLoginModal({
   }, [cancelCurrent, provider, providerName])
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  useEffect(() => {
     if (mode === 'qr') {
       void startQr()
     } else {
