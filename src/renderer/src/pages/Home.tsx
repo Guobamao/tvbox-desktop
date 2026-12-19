@@ -11,7 +11,12 @@ import { normalizeName } from '@/utils/normalize'
 /** 跨详情页往返保留首页滚动位置 */
 let savedHomeScroll = 0
 
-export function Home(): JSX.Element {
+interface HomeProps {
+  autoOpenPicker?: boolean
+  onPickerAutoOpened?: () => void
+}
+
+export function Home({ autoOpenPicker = false, onPickerAutoOpened }: HomeProps = {}): JSX.Element {
   const sites = useApp((s) => s.sites)
   const history = useApp((s) => s.history)
   const home = useApp((s) => s.home)
@@ -52,6 +57,18 @@ export function Home(): JSX.Element {
     () => homeSupportedSites.find((s) => s.key === selectedKey) ?? null,
     [homeSupportedSites, selectedKey]
   )
+
+  useEffect(() => {
+    if (!autoOpenPicker) return
+    if (selectedSite) {
+      onPickerAutoOpened?.()
+      return
+    }
+    if (homeSupportedSites.length) {
+      setPickerOpen(true)
+      onPickerAutoOpened?.()
+    }
+  }, [autoOpenPicker, selectedSite, homeSupportedSites.length, onPickerAutoOpened])
 
   // 仅在已选中有效首页来源时才拉取该站的推荐内容位与分类标签
   useEffect(() => {

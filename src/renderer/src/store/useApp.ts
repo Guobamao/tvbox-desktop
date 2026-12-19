@@ -539,8 +539,8 @@ export const useApp = create<AppState>((set, get) => ({
   async addPreset(id) {
     try {
       const source = await window.api.sources.addPreset(id)
-      await get().refreshSources()
       await get().syncSource(source.id)
+      if (!get().sources.some((s) => s.id === source.id)) await get().refreshSources()
     } catch (err) {
       get().notify((err as Error).message, 'danger')
     }
