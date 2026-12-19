@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { NetdiskAccountStatus, NetdiskProviderId, NetdiskSettings } from '@shared/types'
+import { ConfirmModal } from '@/components/ConfirmModal'
 import { QrLoginModal } from '@/components/QrLoginModal'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
@@ -15,6 +16,7 @@ export function Netdisk(): JSX.Element {
 
   const [checking, setChecking] = useState<string>('')
   const [cleaning, setCleaning] = useState<string>('')
+  const [logoutTarget, setLogoutTarget] = useState<NetdiskAccountStatus | null>(null)
   const [modal, setModal] = useState<{
     provider: NetdiskProviderId
     name: string
@@ -73,7 +75,6 @@ export function Netdisk(): JSX.Element {
   }
 
   const logout = async (acc: NetdiskAccountStatus): Promise<void> => {
-    if (!window.confirm(`确定退出「${acc.name}」登录并清除本地凭证吗？`)) return
     const next = await window.api.netdisk.logout(acc.provider)
     useApp.setState({ netdiskAccounts: next })
     notify(`已退出${acc.name}`, 'success')
@@ -278,7 +279,7 @@ export function Netdisk(): JSX.Element {
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"
-                    onClick={() => void logout(acc)}
+                    onClick={() => setLogoutTarget(acc)}
                   >
                     退出
                   </button>
@@ -401,6 +402,15 @@ export function Netdisk(): JSX.Element {
             void refreshNetdisk()
             notify(`${acc?.name ?? modal.name} 登录成功`, 'success')
           }}
+        />
+      ) : null}
+      {logoutTarget ? (
+        <ConfirmModal
+          title="退出网盘登录"
+          desc={`确定退出「${logoutTarget.name}」登录并清除本地凭证吗？`}
+          confirmLabel="退出登录"
+          onConfirm={() => void logout(logoutTarget)}
+          onCancel={() => setLogoutTarget(null)}
         />
       ) : null}
     </div>

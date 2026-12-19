@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, AppUpdateResult, ConfigSource, PlayerInfo } from '@shared/types'
 import { switchThemeWithRipple, useApp } from '@/store/useApp'
+import { ConfirmModal } from '@/components/ConfirmModal'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { relativeTime } from '@/utils/format'
@@ -48,6 +49,7 @@ export function Settings(): JSX.Element {
   const [adding, setAdding] = useState(false)
   const [addingPreset, setAddingPreset] = useState('')
   const [editing, setEditing] = useState<{ id: string; name: string; url: string } | null>(null)
+  const [removeTarget, setRemoveTarget] = useState<ConfigSource | null>(null)
 
   // 文本/数字类设置草稿（离散控件即时保存，避免互相覆盖）
   const [draft, setDraft] = useState<TextDraft | null>(settings ? toTextDraft(settings) : null)
@@ -106,7 +108,6 @@ export function Settings(): JSX.Element {
   }
 
   async function remove(source: ConfigSource): Promise<void> {
-    if (!window.confirm(`确定要删除配置源「${source.name}」吗？该操作不影响磁盘上的原始文件。`)) return
     await window.api.sources.remove(source.id)
     await refreshAll()
     notify(`已删除「${source.name}」`, 'success')
@@ -332,7 +333,7 @@ export function Settings(): JSX.Element {
                               >
                                 编辑
                               </button>
-                              <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(source)}>
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => setRemoveTarget(source)}>
                                 删除
                               </button>
                             </div>
@@ -778,6 +779,15 @@ export function Settings(): JSX.Element {
           </div>
         ) : null}
       </div>
+      {removeTarget ? (
+        <ConfirmModal
+          title="删除配置源"
+          desc={`确定要删除配置源「${removeTarget.name}」吗？该操作不影响磁盘上的原始文件。`}
+          confirmLabel="删除"
+          onConfirm={() => void remove(removeTarget)}
+          onCancel={() => setRemoveTarget(null)}
+        />
+      ) : null}
     </div>
   )
 }
