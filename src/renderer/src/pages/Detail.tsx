@@ -67,7 +67,9 @@ export function Detail(): JSX.Element {
   const [error, setError] = useState('')
   const [lineIndex, setLineIndex] = useState(() => (savedDetailUi.key === key ? savedDetailUi.lineIndex : 0))
   const [descOpen, setDescOpen] = useState(false)
+  const [descOverflow, setDescOverflow] = useState(false)
   const [reversed, setReversed] = useState(() => (savedDetailUi.key === key ? savedDetailUi.reversed : false))
+  const descRef = useRef<HTMLDivElement | null>(null)
   const episodeGridRef = useRef<HTMLDivElement | null>(null)
 
   /**
@@ -194,6 +196,23 @@ export function Detail(): JSX.Element {
     savedDetailUi.lineIndex = lineIndex
     savedDetailUi.reversed = reversed
   }, [key, lineIndex, reversed])
+
+  // 仅在收起状态下真实超出 3 行时才显示渐隐遮罩与「展开」按钮
+  useLayoutEffect(() => {
+    const el = descRef.current
+    if (!el || !detail?.vod_content) {
+      setDescOverflow(false)
+      return
+    }
+    const measure = (): void => {
+      if (descOpen) return
+      setDescOverflow(el.scrollHeight > el.clientHeight + 1)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [detail?.vod_content, descOpen])
 
   // 选集容器定位：有高亮「继续播放」集数时自动滚动居中；无历史时恢复上次选集滚动位置
   useLayoutEffect(() => {
@@ -354,11 +373,22 @@ export function Detail(): JSX.Element {
           ) : null}
 
           {detail.vod_content ? (
-            <div className={`detail-desc ${descOpen ? 'open' : ''}`}>
-              {detail.vod_content}
-              <button type="button" className="detail-desc-toggle" onClick={() => setDescOpen((v) => !v)}>
-                {descOpen ? '收起' : '展开'}
-              </button>
+            <div className="detail-desc-wrap">
+              <div
+                ref={descRef}
+                className={`detail-desc${descOpen ? ' open' : descOverflow ? ' is-clamped' : ''}`}
+              >
+                {detail.vod_content}
+              </div>
+              {descOverflow || descOpen ? (
+                <button
+                  type="button"
+                  className="detail-desc-toggle"
+                  onClick={() => setDescOpen((v) => !v)}
+                >
+                  {descOpen ? '收起' : '展开全部'}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
