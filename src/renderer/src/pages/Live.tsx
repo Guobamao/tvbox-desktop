@@ -6,6 +6,14 @@ import { EmptyState } from '@/components/EmptyState'
 import { Icon } from '@/components/icons'
 import { useApp } from '@/store/useApp'
 import { createArt } from '@/utils/artplayer'
+import { useScrollMemory } from '@/utils/useScrollMemory'
+
+/** 会话内跨路由往返保留直播分组、搜索词与不可用频道开关 */
+const savedLiveUi = {
+  group: '',
+  kw: '',
+  showDead: false
+}
 
 type HealthMap = Record<string, LiveHealth>
 
@@ -41,8 +49,8 @@ export function Live(): JSX.Element {
   const sources = useApp((s) => s.sources)
   const notify = useApp((s) => s.notify)
 
-  const [group, setGroup] = useState<string>('')
-  const [kw, setKw] = useState('')
+  const [group, setGroup] = useState<string>(() => savedLiveUi.group)
+  const [kw, setKw] = useState(() => savedLiveUi.kw)
   const [picked, setPicked] = useState<LiveChannelEntry | null>(null)
   const [lineIndex, setLineIndex] = useState(0)
   // 每点一次频道就加一，用来触发「把播放器拉回视野」那个 effect。
@@ -51,7 +59,7 @@ export function Live(): JSX.Element {
 
   // 线路体检表：url -> 结果。用来优先播活的线路、把死频道藏起来
   const [health, setHealth] = useState<HealthMap>({})
-  const [showDead, setShowDead] = useState(false)
+  const [showDead, setShowDead] = useState(() => savedLiveUi.showDead)
   const [probing, setProbing] = useState(false)
   const [picking, setPicking] = useState(false)
   /** 已经交给主进程探过的地址，避免每次切分组都重探一遍 */
@@ -68,6 +76,15 @@ export function Live(): JSX.Element {
   }, [loadLive])
 
   const groups = live?.groups ?? []
+
+  useEffect(() => {
+    savedLiveUi.group = group
+    savedLiveUi.kw = kw
+    savedLiveUi.showDead = showDead
+  }, [group, kw, showDead])
+
+  useScrollMemory('live:main', '.app-content', Boolean(live?.total))
+  useScrollMemory('live:groups', '.live-group-list', Boolean(live?.total))
 
   // 频道列表换了（重新拉取过）就把「探过」的记录清掉，并把上次的体检结果读回来
   useEffect(() => {

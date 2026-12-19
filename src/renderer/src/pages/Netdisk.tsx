@@ -6,6 +6,7 @@ import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { useApp } from '@/store/useApp'
 import { formatBytes, relativeTime } from '@/utils/format'
+import { useScrollMemory } from '@/utils/useScrollMemory'
 
 export function Netdisk(): JSX.Element {
   const accounts = useApp((s) => s.netdiskAccounts)
@@ -43,6 +44,8 @@ export function Netdisk(): JSX.Element {
   useEffect(() => {
     void refreshNetdisk()
   }, [refreshNetdisk])
+
+  useScrollMemory('netdisk')
 
   const check = async (provider?: NetdiskProviderId): Promise<void> => {
     setChecking(provider ?? 'all')

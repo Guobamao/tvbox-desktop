@@ -1,12 +1,21 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Site, SiteType } from '@shared/types'
 import { SITE_TYPE_LABEL, SITE_TYPE_TAG } from '@shared/siteLabels'
 import { Switch } from '@/components/Switch'
 import { EmptyState } from '@/components/EmptyState'
 import { Icon } from '@/components/icons'
 import { useApp } from '@/store/useApp'
+import { useScrollMemory } from '@/utils/useScrollMemory'
 
 const TYPE_ORDER: SiteType[] = ['netdisk_spider', 'js_spider', 't4', 3, 4, 1, 0, 2]
+
+/** 会话内跨路由往返保留筛选条件与滚动位置 */
+const savedSitesUi = {
+  kw: '',
+  typeFilter: 'all' as 'all' | SiteType,
+  sourceFilter: 'all',
+  onlyEnabled: false
+}
 
 export function Sites(): JSX.Element {
   const sites = useApp((s) => s.sites)
@@ -15,12 +24,21 @@ export function Sites(): JSX.Element {
   const refreshSites = useApp((s) => s.refreshSites)
   const notify = useApp((s) => s.notify)
 
-  const [kw, setKw] = useState('')
-  const [typeFilter, setTypeFilter] = useState<'all' | SiteType>('all')
-  const [sourceFilter, setSourceFilter] = useState<string>('all')
-  const [onlyEnabled, setOnlyEnabled] = useState(false)
+  const [kw, setKw] = useState(() => savedSitesUi.kw)
+  const [typeFilter, setTypeFilter] = useState<'all' | SiteType>(() => savedSitesUi.typeFilter)
+  const [sourceFilter, setSourceFilter] = useState<string>(() => savedSitesUi.sourceFilter)
+  const [onlyEnabled, setOnlyEnabled] = useState(() => savedSitesUi.onlyEnabled)
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [health, setHealth] = useState<Record<string, { ok: boolean; text: string }>>({})
+
+  useEffect(() => {
+    savedSitesUi.kw = kw
+    savedSitesUi.typeFilter = typeFilter
+    savedSitesUi.sourceFilter = sourceFilter
+    savedSitesUi.onlyEnabled = onlyEnabled
+  }, [kw, typeFilter, sourceFilter, onlyEnabled])
+
+  useScrollMemory('sites', '.app-content', sites.length > 0)
 
   const sourceNames = useMemo(
     () => Array.from(new Set(sites.map((s) => s.sourceName))).sort(),

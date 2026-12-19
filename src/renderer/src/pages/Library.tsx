@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { FavoriteItem, HistoryGroup, HistoryItem } from '@shared/types'
+import { ConfirmModal } from '@/components/ConfirmModal'
 import { EmptyState } from '@/components/EmptyState'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/icons'
@@ -8,6 +9,21 @@ import { libraryKey, useApp } from '@/store/useApp'
 import { formatClock, relativeTime, watchPercent } from '@/utils/format'
 
 type Tab = 'favorites' | 'history'
+
+interface ConfirmAction {
+  title: string
+  desc: string
+  confirmLabel: string
+  onConfirm: () => void
+}
+
+/** 会话内跨路由往返保留当前标签、筛选关键词、多源选择与各标签滚动位置 */
+const savedLibraryUi = {
+  tab: null as Tab | null,
+  kw: '',
+  scrollTop: { favorites: 0, history: 0 } as Record<Tab, number>,
+  pick: {} as Record<string, string>
+}
 
 export function Library(): JSX.Element {
   const favorites = useApp((s) => s.favorites)
@@ -17,28 +33,88 @@ export function Library(): JSX.Element {
   const clearHistory = useApp((s) => s.clearHistory)
   const removeFavorite = useApp((s) => s.removeFavorite)
   const removeHistory = useApp((s) => s.removeHistory)
-  const [tab, setTab] = useState<Tab>('favorites')
+  const [tab, setTab] = useState<Tab>(
+    () => savedLibraryUi.tab ?? (!favorites.length && history.length ? 'history' : 'favorites')
+  )
+  const [kw, setKw] = useState(() => savedLibraryUi.kw)
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   // 同一部剧在多个源上看过时，记住用户在每一组里手动选了哪个源
-  const [pick, setPick] = useState<Record<string, string>>({})
+  const [pick, setPick] = useState<Record<string, string>>(() => savedLibraryUi.pick)
 
   /** 这一组当前要展示哪一条：默认是最近看过的那条，用户点过就以点过的为准 */
-  const shownOf = (group: HistoryGroup): HistoryItem => {
-    const want = pick[group.key]
-    if (want) {
-      const hit = group.items.find((i) => libraryKey(i.siteKey, i.vodId) === want)
-      if (hit) return hit
-    }
-    return group.items[0]
-  }
+  const shownOf = useCallback(
+    (group: HistoryGroup): HistoryItem => {
+      const want = pick[group.key]
+      if (want) {
+        const hit = group.items.find((i) => libraryKey(i.siteKey, i.vodId) === want)
+        if (hit) return hit
+      }
+      return group.items[0]
+    },
+    [pick]
+  )
 
   useEffect(() => {
     void loadLibrary()
   }, [loadLibrary])
 
-  // 没有收藏但有历史时，默认落到历史那一栏，否则用户会看到一个空页面
   useEffect(() => {
-    if (!favorites.length && history.length) setTab('history')
+    savedLibraryUi.kw = kw
+  }, [kw])
+
+  useEffect(() => {
+    savedLibraryUi.pick = pick
+  }, [pick])
+
+  // 在 DOM 卸载或切标签前同步记录滚动位置，并在返回绘制前同步恢复，避免高度坍塌归零覆盖
+  useLayoutEffect(() => {
+    const container = document.querySelector('.app-content')
+    if (!container) return
+    let alive = true
+    const target = savedLibraryUi.scrollTop[tab]
+    container.scrollTop = target
+    const raf = requestAnimationFrame(() => {
+      if (alive) container.scrollTop = target
+    })
+    const onScroll = (): void => {
+      savedLibraryUi.scrollTop[tab] = container.scrollTop
+    }
+    container.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      alive = false
+      cancelAnimationFrame(raf)
+      savedLibraryUi.scrollTop[tab] = container.scrollTop
+      container.removeEventListener('scroll', onScroll)
+    }
+  }, [tab])
+
+  // 尚未手动选过标签且没有收藏但有历史时，默认落到历史那一栏，否则用户会看到一个空页面
+  useEffect(() => {
+    if (!savedLibraryUi.tab && !favorites.length && history.length) setTab('history')
   }, [favorites.length, history.length])
+
+  const selectTab = (next: Tab): void => {
+    savedLibraryUi.tab = next
+    setTab(next)
+  }
+
+  const query = kw.trim().toLowerCase()
+  const filteredFavorites = useMemo(() => {
+    if (!query) return favorites
+    return favorites.filter((f) =>
+      [f.name, f.siteName, f.remarks].some((s) => s?.toLowerCase().includes(query))
+    )
+  }, [favorites, query])
+
+  const filteredHistory = useMemo(() => {
+    if (!query) return history
+    return history.filter(
+      (g) =>
+        g.name.toLowerCase().includes(query) ||
+        g.items.some((i) => i.siteName.toLowerCase().includes(query) || i.epName?.toLowerCase().includes(query))
+    )
+  }, [history, query])
 
   const body = useMemo(() => {
     if (tab === 'favorites') {
@@ -51,9 +127,23 @@ export function Library(): JSX.Element {
           />
         )
       }
+      if (!filteredFavorites.length) {
+        return (
+          <EmptyState
+            icon={<Icon name="search" size={26} />}
+            title="没有匹配的收藏"
+            desc="换个关键词，或清空搜索词查看全部收藏。"
+            actions={
+              <button type="button" className="btn btn-sm" onClick={() => setKw('')}>
+                清空搜索词
+              </button>
+            }
+          />
+        )
+      }
       return (
         <div className="poster-grid">
-          {favorites.map((item: FavoriteItem) => (
+          {filteredFavorites.map((item: FavoriteItem) => (
             <div className="vod-card" key={libraryKey(item.siteKey, item.vodId)}>
               <Link to={`/detail/${encodeURIComponent(item.siteKey)}/${encodeURIComponent(item.vodId)}`}>
                 <Poster src={item.pic} name={item.name} />
@@ -97,9 +187,23 @@ export function Library(): JSX.Element {
         />
       )
     }
+    if (!filteredHistory.length) {
+      return (
+        <EmptyState
+          icon={<Icon name="search" size={26} />}
+          title="没有匹配的观看记录"
+          desc="换个关键词，或清空搜索词查看全部记录。"
+          actions={
+            <button type="button" className="btn btn-sm" onClick={() => setKw('')}>
+              清空搜索词
+            </button>
+          }
+        />
+      )
+    }
     return (
       <div className="library-history">
-        {history.map((group) => {
+        {filteredHistory.map((group) => {
           const item = shownOf(group)
           const pct = watchPercent(item)
           const altKey = libraryKey(item.siteKey, item.vodId)
@@ -162,10 +266,13 @@ export function Library(): JSX.Element {
                   className="btn btn-sm btn-ghost"
                   title={group.items.length > 1 ? '删除这部片在所有源上的记录' : '从历史里删除'}
                   onClick={() => {
-                    if (
-                      group.items.length > 1 &&
-                      !window.confirm(`删除「${group.name}」在 ${group.items.length} 个源上的观看记录？`)
-                    ) {
+                    if (group.items.length > 1) {
+                      setConfirmAction({
+                        title: '删除观看记录',
+                        desc: `确定删除「${group.name}」在 ${group.items.length} 个源上的观看记录吗？`,
+                        confirmLabel: '删除',
+                        onConfirm: () => void removeHistory(group.key)
+                      })
                       return
                     }
                     void removeHistory(group.key)
@@ -179,7 +286,10 @@ export function Library(): JSX.Element {
         })}
       </div>
     )
-  }, [tab, favorites, history, removeFavorite, removeHistory, pick, shownOf])
+  }, [tab, favorites.length, history.length, filteredFavorites, filteredHistory, removeFavorite, removeHistory, shownOf])
+
+  const activeTotal = tab === 'favorites' ? favorites.length : history.length
+  const activeShown = tab === 'favorites' ? filteredFavorites.length : filteredHistory.length
 
   return (
     <div className="page">
@@ -197,7 +307,7 @@ export function Library(): JSX.Element {
               role="tab"
               aria-selected={tab === 'favorites'}
               className={`settings-tab${tab === 'favorites' ? ' active' : ''}`}
-              onClick={() => setTab('favorites')}
+              onClick={() => selectTab('favorites')}
             >
               <span>收藏</span>
               <span className="settings-tab-count">{favorites.length}</span>
@@ -207,7 +317,7 @@ export function Library(): JSX.Element {
               role="tab"
               aria-selected={tab === 'history'}
               className={`settings-tab${tab === 'history' ? ' active' : ''}`}
-              onClick={() => setTab('history')}
+              onClick={() => selectTab('history')}
             >
               <span>观看历史</span>
               <span className="settings-tab-count">{history.length}</span>
@@ -217,9 +327,14 @@ export function Library(): JSX.Element {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => {
-                if (window.confirm('清空全部收藏？')) void clearFavorites()
-              }}
+              onClick={() =>
+                setConfirmAction({
+                  title: '清空收藏',
+                  desc: `确定清空全部 ${favorites.length} 部收藏吗？清空后无法恢复。`,
+                  confirmLabel: '确认清空',
+                  onConfirm: () => void clearFavorites()
+                })
+              }
             >
               <Icon name="trash" size={13} />
               清空收藏
@@ -229,9 +344,14 @@ export function Library(): JSX.Element {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => {
-                if (window.confirm('清空全部观看记录？')) void clearHistory()
-              }}
+              onClick={() =>
+                setConfirmAction({
+                  title: '清空观看记录',
+                  desc: `确定清空全部 ${history.length} 条观看记录吗？清空后无法恢复。`,
+                  confirmLabel: '确认清空',
+                  onConfirm: () => void clearHistory()
+                })
+              }
             >
               <Icon name="trash" size={13} />
               清空记录
@@ -240,7 +360,52 @@ export function Library(): JSX.Element {
         </div>
       </div>
 
+      {activeTotal > 0 ? (
+        <div className="filter-bar">
+          <div className="search-box" style={{ width: 280 }}>
+            <span className="search-icon">
+              <Icon name="search" size={15} />
+            </span>
+            <input
+              ref={searchRef}
+              value={kw}
+              placeholder="筛选片名或来源站点…"
+              onChange={(e) => setKw(e.target.value)}
+            />
+            {kw ? (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="清空筛选词"
+                title="清空"
+                onClick={() => {
+                  setKw('')
+                  searchRef.current?.focus()
+                }}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            ) : null}
+          </div>
+          {query ? (
+            <span className="text-3 fs-12">
+              匹配 {activeShown} / {activeTotal}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {body}
+
+      {confirmAction ? (
+        <ConfirmModal
+          title={confirmAction.title}
+          desc={confirmAction.desc}
+          confirmLabel={confirmAction.confirmLabel}
+          onConfirm={confirmAction.onConfirm}
+          onCancel={() => setConfirmAction(null)}
+        />
+      ) : null}
     </div>
   )
 }

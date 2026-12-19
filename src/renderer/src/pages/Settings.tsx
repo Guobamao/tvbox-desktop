@@ -5,9 +5,17 @@ import { ConfirmModal } from '@/components/ConfirmModal'
 import { Switch } from '@/components/Switch'
 import { Icon } from '@/components/icons'
 import { relativeTime } from '@/utils/format'
+import { useScrollMemory } from '@/utils/useScrollMemory'
 
 type SettingsTab = 'sources' | 'playback' | 'general' | 'about'
 type UpdateState = AppUpdateResult | { status: 'checking' }
+
+/** 会话内跨路由往返保留当前设置分段与添加配置源草稿 */
+const savedSettingsUi = {
+  tab: 'sources' as SettingsTab,
+  name: '',
+  url: ''
+}
 
 interface TextDraft {
   danmakuApiBase: string
@@ -41,15 +49,23 @@ export function Settings(): JSX.Element {
   const presets = useApp((s) => s.presets)
   const addPreset = useApp((s) => s.addPreset)
 
-  const [tab, setTab] = useState<SettingsTab>('sources')
+  const [tab, setTab] = useState<SettingsTab>(() => savedSettingsUi.tab)
 
   // 配置源表单状态
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
+  const [name, setName] = useState(() => savedSettingsUi.name)
+  const [url, setUrl] = useState(() => savedSettingsUi.url)
   const [adding, setAdding] = useState(false)
   const [addingPreset, setAddingPreset] = useState('')
   const [editing, setEditing] = useState<{ id: string; name: string; url: string } | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ConfigSource | null>(null)
+
+  useEffect(() => {
+    savedSettingsUi.tab = tab
+    savedSettingsUi.name = name
+    savedSettingsUi.url = url
+  }, [tab, name, url])
+
+  useScrollMemory(`settings:${tab}`)
 
   // 文本/数字类设置草稿（离散控件即时保存，避免互相覆盖）
   const [draft, setDraft] = useState<TextDraft | null>(settings ? toTextDraft(settings) : null)
