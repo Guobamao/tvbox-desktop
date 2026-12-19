@@ -28,6 +28,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: TVBox Desktop
   deleteAppDataOnUninstall: false
+  include: build/installer.nsh
 
 # 国内网络下 builder 需要下载 nsis / winCodeSign 等二进制，走镜像
 electronDownload:
