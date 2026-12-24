@@ -1,29 +1,57 @@
-//! 应用装配入口：初始化全局状态（存储、HTTP 客户端、本地代理）并注册 Tauri IPC 命令
+//! 应用装配入口：初始化全局状态并注册 Tauri IPC 命令
 
+pub mod category;
+pub mod cms;
+pub mod config;
+pub mod detail;
 pub mod hls_ads;
+pub mod home;
+pub mod html_rules;
 pub mod http;
 pub mod library;
+pub mod parse;
+pub mod player;
+pub mod presets;
 pub mod proxy;
+pub mod search;
 pub mod settings;
+pub mod sites;
+pub mod sources;
+pub mod spider;
 pub mod store;
+pub mod types;
 
+use category::CategoryCache;
 use hls_ads::FilteredPlaylist;
+use home::HomeCache;
 use http::HttpClient;
 use library::{FavoriteInput, HistoryInput, LibrarySnapshot, ToggleFavoriteResult};
 use proxy::LocalProxy;
+use search::SearchCoordinator;
 use serde::Serialize;
 use serde_json::Value;
 use settings::AppSettings;
+use sources::{SourceManager, SourcePatch};
+use spider::DomainPool;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use store::Store;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
+use types::{
+    CategoryBucket, CategoryPage, ConfigSource, HomeSection, ParseResult, PlayerInfo,
+    SearchOptions, SearchProgress, SearchResponse, Site, SourcePresetInfo, TestResult, VodDetail,
+};
 
 /// 挂载在 Tauri 上的全局共享应用状态
 pub struct AppState {
     pub store: Store,
     pub http: HttpClient,
     pub proxy: LocalProxy,
+    pub sources: SourceManager,
+    pub domains: DomainPool,
+    pub search: SearchCoordinator,
+    pub home_cache: HomeCache,
+    pub category_cache: CategoryCache,
     pub data_dir: PathBuf,
 }
 
@@ -49,6 +77,12 @@ fn resolve_data_dir() -> PathBuf {
     base.join("data")
 }
 
+/// 清空首页与分类缓存
+fn invalidate_vod_caches(state: &AppState) {
+    state.home_cache.clear();
+    state.category_cache.clear();
+}
+
 /// 返回应用版本、架构与便携数据目录状态
 #[tauri::command]
 fn app_info(state: State<'_, AppState>) -> AppInfo {
@@ -69,7 +103,9 @@ fn settings_get(state: State<'_, AppState>) -> AppSettings {
 /// 深合并并持久化应用设置补丁
 #[tauri::command]
 async fn settings_save(state: State<'_, AppState>, patch: Value) -> Result<AppSettings, String> {
-    settings::save_settings(&state.store, patch).await
+    let next = settings::save_settings(&state.store, patch).await?;
+    invalidate_vod_caches(&state);
+    Ok(next)
 }
 
 /// 获取收藏列表与按剧名分组后的观看历史
@@ -165,6 +201,261 @@ async fn hls_filter_playlist(
     Ok(hls_ads::filter_hls_playlist(state.http.inner(), &playlist, &base_url, allow_trim).await)
 }
 
+/// 列出全部配置订阅源
+#[tauri::command]
+fn sources_list(state: State<'_, AppState>) -> Vec<ConfigSource> {
+    state.sources.list_with_store(&state.store)
+}
+
+/// 添加远程或本地配置订阅源
+#[tauri::command]
+async fn sources_add(
+    state: State<'_, AppState>,
+    name: Option<String>,
+    url: String,
+    kind: Option<String>,
+) -> Result<ConfigSource, String> {
+    let added = state.sources.add(&state.store, name, url, kind).await?;
+    invalidate_vod_caches(&state);
+    Ok(added)
+}
+
+/// 修改配置源名称、地址或启用状态
+#[tauri::command]
+async fn sources_update(
+    state: State<'_, AppState>,
+    id: String,
+    patch: SourcePatch,
+) -> Result<ConfigSource, String> {
+    let updated = state.sources.update(&state.store, &id, patch).await?;
+    invalidate_vod_caches(&state);
+    Ok(updated)
+}
+
+/// 删除指定配置源
+#[tauri::command]
+async fn sources_remove(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.sources.remove(&state.store, &id).await?;
+    invalidate_vod_caches(&state);
+    Ok(())
+}
+
+/// 同步单个配置源并刷新相关缓存
+#[tauri::command]
+async fn sources_sync(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<ConfigSource>, String> {
+    let res = state
+        .sources
+        .sync_source(&state.store, &state.http, &id, false)
+        .await?;
+    invalidate_vod_caches(&state);
+    Ok(res)
+}
+
+/// 顺序同步全部已启用配置源
+#[tauri::command]
+async fn sources_sync_all(state: State<'_, AppState>) -> Result<Vec<ConfigSource>, String> {
+    let res = state
+        .sources
+        .sync_all(&state.store, &state.http, true)
+        .await?;
+    invalidate_vod_caches(&state);
+    Ok(res)
+}
+
+/// 列出内置订阅模板
+#[tauri::command]
+fn presets_list() -> Vec<SourcePresetInfo> {
+    presets::list_presets()
+}
+
+/// 添加指定内置订阅模板为本地配置源
+#[tauri::command]
+async fn presets_add(state: State<'_, AppState>, id: String) -> Result<ConfigSource, String> {
+    let added = presets::add_preset(&state.sources, &state.store, &id).await?;
+    invalidate_vod_caches(&state);
+    Ok(added)
+}
+
+/// 汇总全部启用配置源中的站点列表
+#[tauri::command]
+fn sites_list(state: State<'_, AppState>) -> Vec<Site> {
+    sites::get_sites(&state.sources, &state.domains, &state.store)
+}
+
+/// 更新单个站点的启用状态
+#[tauri::command]
+async fn sites_set_enabled(
+    state: State<'_, AppState>,
+    key: String,
+    enabled: bool,
+) -> Result<(), String> {
+    sites::set_site_enabled(&state.store, &key, enabled).await?;
+    invalidate_vod_caches(&state);
+    Ok(())
+}
+
+/// 批量更新多个站点的启用状态
+#[tauri::command]
+async fn sites_set_many_enabled(
+    state: State<'_, AppState>,
+    keys: Vec<String>,
+    enabled: bool,
+) -> Result<(), String> {
+    sites::set_sites_enabled(&state.store, &keys, enabled).await?;
+    invalidate_vod_caches(&state);
+    Ok(())
+}
+
+/// 测试指定站点连通性与解析规则可用性
+#[tauri::command]
+async fn sites_test(state: State<'_, AppState>, key: String) -> Result<TestResult, String> {
+    Ok(sites::test_site(&state.sources, &state.domains, &state.store, &state.http, &key).await)
+}
+
+/// 发起多站点聚合搜索并通过 `search:progress` 事件实时回报单站结果
+#[tauri::command]
+async fn search_all(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    wd: String,
+    options: Option<SearchOptions>,
+) -> Result<SearchResponse, String> {
+    let kw = wd.trim().to_string();
+    let kw_ev = kw.clone();
+    Ok(search::search_all(
+        &state.search,
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+        &kw,
+        options.unwrap_or_default(),
+        move |result, done, total| {
+            let _ = app.emit(
+                "search:progress",
+                SearchProgress {
+                    wd: kw_ev.clone(),
+                    done,
+                    total,
+                    result,
+                },
+            );
+        },
+    )
+    .await)
+}
+
+/// 取消当前正在进行的聚合搜索
+#[tauri::command]
+fn search_cancel(state: State<'_, AppState>) {
+    state.search.cancel();
+}
+
+/// 获取指定站点影片详情及播放线路
+#[tauri::command]
+async fn detail_get(
+    state: State<'_, AppState>,
+    site_key: String,
+    vod_id: String,
+) -> Result<VodDetail, String> {
+    detail::get_vod_detail(
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+        &site_key,
+        &vod_id,
+    )
+    .await
+}
+
+/// 获取当前首页来源的推荐内容位
+#[tauri::command]
+async fn home_list(state: State<'_, AppState>, force: Option<bool>) -> Result<Vec<HomeSection>, String> {
+    Ok(home::list_home_sections(
+        &state.home_cache,
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+        force.unwrap_or(false),
+    )
+    .await)
+}
+
+/// 获取当前首页来源的分类目录树
+#[tauri::command]
+async fn category_list(state: State<'_, AppState>) -> Result<Vec<CategoryBucket>, String> {
+    Ok(category::list_categories(
+        &state.category_cache,
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+    )
+    .await)
+}
+
+/// 按大类、子分类与页码浏览分类内容
+#[tauri::command]
+async fn category_browse(
+    state: State<'_, AppState>,
+    bucket: String,
+    sub: Option<String>,
+    page: Option<usize>,
+) -> Result<CategoryPage, String> {
+    category::browse_category(
+        &state.category_cache,
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+        &bucket,
+        sub.as_deref().unwrap_or(""),
+        page.unwrap_or(1),
+    )
+    .await
+}
+
+/// 将剧集原始地址解析为可直接播放的流地址
+#[tauri::command]
+async fn parse_resolve(
+    state: State<'_, AppState>,
+    url: String,
+    site_key: Option<String>,
+    flag: Option<String>,
+) -> Result<ParseResult, String> {
+    Ok(parse::resolve_play_url(
+        &state.sources,
+        &state.domains,
+        &state.store,
+        &state.http,
+        &url,
+        site_key.as_deref(),
+        flag.as_deref(),
+    )
+    .await)
+}
+
+/// 探测本机已安装的外部播放器列表
+#[tauri::command]
+fn player_detect(state: State<'_, AppState>) -> Vec<PlayerInfo> {
+    player::detect_players(&state.store)
+}
+
+/// 使用外部播放器安全拉起指定播放地址
+#[tauri::command]
+fn player_open(
+    state: State<'_, AppState>,
+    url: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    player::open_in_player(&state.store, &url, title.as_deref())
+}
+
 /// 构建并运行 Tauri 2 应用实例
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -177,6 +468,11 @@ pub fn run() {
             store,
             http,
             proxy,
+            sources: SourceManager::new(),
+            domains: DomainPool::new(),
+            search: SearchCoordinator::new(),
+            home_cache: HomeCache::new(),
+            category_cache: CategoryCache::new(),
             data_dir,
         })
         .invoke_handler(tauri::generate_handler![
@@ -194,6 +490,27 @@ pub fn run() {
             proxy_register_stream,
             proxy_image_url,
             hls_filter_playlist,
+            sources_list,
+            sources_add,
+            sources_update,
+            sources_remove,
+            sources_sync,
+            sources_sync_all,
+            presets_list,
+            presets_add,
+            sites_list,
+            sites_set_enabled,
+            sites_set_many_enabled,
+            sites_test,
+            search_all,
+            search_cancel,
+            detail_get,
+            home_list,
+            category_list,
+            category_browse,
+            parse_resolve,
+            player_detect,
+            player_open,
         ])
         .run(tauri::generate_context!())
         .expect("启动 TVBox Desktop 失败");
