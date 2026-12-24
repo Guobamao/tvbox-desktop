@@ -3,6 +3,7 @@
 use crate::cms::{as_array, build_cms_url, is_cms_ok, CmsQuery};
 use crate::html_rules::{collapse_ws, extract, select_all, select_doc};
 use crate::http::{parse_loose_json, HttpClient, RequestOptions};
+use crate::netdisk::NetdiskManager;
 use crate::search::cms_item_to_vod;
 use crate::settings::get_settings;
 use crate::sites::{get_site, resolve_header};
@@ -54,6 +55,8 @@ pub fn parse_lines(from: &str, url: &str, note: &str) -> Vec<Line> {
                 },
                 url: ep_url.to_string(),
                 index,
+                size: None,
+                provider: None,
             });
         }
         if !episodes.is_empty() {
@@ -220,6 +223,8 @@ async fn detail_html(
                     },
                     url: url.to_string(),
                     index,
+                    size: None,
+                    provider: None,
                 });
             }
             if !episodes.is_empty() {
@@ -254,6 +259,8 @@ async fn detail_html(
                 },
                 url: url.to_string(),
                 index,
+                size: None,
+                provider: None,
             });
         }
         if !episodes.is_empty() {
@@ -294,6 +301,7 @@ pub async fn get_vod_detail(
     domains: &DomainPool,
     store: &Store,
     http: &HttpClient,
+    netdisk: &NetdiskManager,
     site_key: &str,
     vod_id: &str,
 ) -> Result<VodDetail, String> {
@@ -306,7 +314,7 @@ pub async fn get_vod_detail(
         return Err("缺少影片 id".to_string());
     }
     if site.site_type.is_spider() {
-        return spider_detail(domains, sources, store, http, &site, vod_id).await;
+        return spider_detail(domains, sources, store, http, netdisk, &site, vod_id).await;
     }
     if site.site_type.is_cms() {
         return detail_cms(sources, store, http, &site, vod_id).await;

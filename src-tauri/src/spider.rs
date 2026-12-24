@@ -2,10 +2,11 @@
 
 use crate::html_rules::{absolutize, collapse_ws, select_doc};
 use crate::http::{match_header_rules, HeaderRule, HttpClient, RequestOptions};
+use crate::netdisk::NetdiskManager;
 use crate::settings::get_settings;
 use crate::sources::SourceManager;
 use crate::store::Store;
-use crate::types::{Episode, Line, Site, SiteClass, TestResult, Vod, VodDetail};
+use crate::types::{Line, Site, SiteClass, TestResult, Vod, VodDetail};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use regex::Regex;
@@ -740,12 +741,13 @@ pub async fn spider_search(
     }
 }
 
-/// 抓取蜘蛛站点影片详情（网盘直链解析将在 Phase 3 接入，当前先提取并保留分享链接）
+/// 抓取蜘蛛站点影片详情并将网盘分享链接解析为可播线路
 pub async fn spider_detail(
     domains: &DomainPool,
     sources: &SourceManager,
     store: &Store,
     http: &HttpClient,
+    netdisk: &NetdiskManager,
     site: &Site,
     vod_id: &str,
 ) -> Result<VodDetail, String> {
@@ -770,6 +772,16 @@ pub async fn spider_detail(
         let from = raw.get("vod_play_from").and_then(Value::as_str).unwrap_or("");
         let play_url = raw.get("vod_play_url").and_then(Value::as_str).unwrap_or("");
         let note = raw.get("vod_play_note").and_then(Value::as_str).unwrap_or("");
+        let mut lines = crate::detail::parse_lines(from, play_url, note);
+        let mut notice_msgs = Vec::new();
+        let shares = netdisk.shares_from_play_urls(from, play_url);
+        if !shares.is_empty() {
+            let (nd_lines, nd_notices) = netdisk.resolve_shares_to_lines(store, http, &shares).await;
+            if !nd_lines.is_empty() {
+                lines = nd_lines;
+            }
+            notice_msgs.extend(nd_notices.into_iter().map(|n| n.message));
+        }
         return Ok(VodDetail {
             vod_id: base.vod_id,
             vod_name: base.vod_name,
@@ -789,8 +801,12 @@ pub async fn spider_detail(
             site_key: base.site_key,
             site_name: base.site_name,
             source_id: base.source_id,
-            lines: crate::detail::parse_lines(from, play_url, note),
-            netdisk_notices: None,
+            lines,
+            netdisk_notices: if notice_msgs.is_empty() {
+                None
+            } else {
+                Some(notice_msgs)
+            },
         });
     }
 
@@ -803,50 +819,45 @@ pub async fn spider_detail(
         format!("/index.php/voddetail/{vod_id}.html")
     };
     let (html, base_url) = fetch_html(domains, sources, store, http, site, &target).await?;
-    let doc = Html::parse_document(&html);
+    let (title, pic, content) = {
+        let doc = Html::parse_document(&html);
+        let title = select_doc(&doc, ".module-info-heading h1, h1.page-title, .detail-title, h1")
+            .into_iter()
+            .next()
+            .map(|el| collapse_ws(&el.text().collect::<String>()))
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                select_doc(&doc, "title")
+                    .into_iter()
+                    .next()
+                    .map(|el| collapse_ws(el.text().collect::<String>().split('-').next().unwrap_or("")))
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| vod_id.to_string());
+        let pic = select_doc(&doc, ".module-info-poster img, .poster img, .module-item-pic img")
+            .into_iter()
+            .next()
+            .map(|img| absolutize(&pick_attr(img, &["data-original", "data-src", "src"]), &base_url))
+            .unwrap_or_default();
+        let content = select_doc(&doc, ".module-info-introduction-content, .vod_content, .detail-content")
+            .into_iter()
+            .next()
+            .map(|el| collapse_ws(&el.text().collect::<String>()))
+            .unwrap_or_default();
+        (title, pic, content)
+    };
 
-    let title = select_doc(&doc, ".module-info-heading h1, h1.page-title, .detail-title, h1")
-        .into_iter()
-        .next()
-        .map(|el| collapse_ws(&el.text().collect::<String>()))
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            select_doc(&doc, "title")
-                .into_iter()
-                .next()
-                .map(|el| collapse_ws(el.text().collect::<String>().split('-').next().unwrap_or("")))
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| vod_id.to_string());
-    let pic = select_doc(&doc, ".module-info-poster img, .poster img, .module-item-pic img")
-        .into_iter()
-        .next()
-        .map(|img| absolutize(&pick_attr(img, &["data-original", "data-src", "src"]), &base_url))
-        .unwrap_or_default();
-    let content = select_doc(&doc, ".module-info-introduction-content, .vod_content, .detail-content")
-        .into_iter()
-        .next()
-        .map(|el| collapse_ws(&el.text().collect::<String>()))
-        .unwrap_or_default();
-
-    let shares = extract_share_links(&html);
-    let mut lines = Vec::new();
-    let mut notices = Vec::new();
-    if !shares.is_empty() {
-        notices.push("网盘分享直链解析将在 Phase 3 接入，当前已提取原始分享地址".to_string());
-        lines.push(Line {
-            name: "网盘分享".to_string(),
-            episodes: shares
-                .into_iter()
-                .enumerate()
-                .map(|(i, u)| Episode {
-                    name: format!("分享 {}", i + 1),
-                    url: u,
-                    index: i,
-                })
-                .collect(),
-        });
-    }
+    let share_urls = extract_share_links(&html);
+    let shares = netdisk.match_share_urls(&share_urls);
+    let (lines, notices): (Vec<Line>, Vec<String>) = if !shares.is_empty() {
+        let (nd_lines, nd_notices) = netdisk.resolve_shares_to_lines(store, http, &shares).await;
+        (
+            nd_lines,
+            nd_notices.into_iter().map(|n| n.message).collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     Ok(VodDetail {
         vod_id: vod_id.to_string(),

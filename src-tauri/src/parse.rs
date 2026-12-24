@@ -1,6 +1,8 @@
 //! 播放地址解析模块，识别直链媒体、调用 T4 接口及轮询配置的解析接口提取真实流地址
 
 use crate::http::{decode_response, parse_loose_json, HttpClient, RequestOptions};
+use crate::netdisk::NetdiskManager;
+use crate::proxy::LocalProxy;
 use crate::sites::get_site;
 use crate::sources::SourceManager;
 use crate::spider::{spider_play_t4, DomainPool};
@@ -154,17 +156,37 @@ fn list_http_parses(sources: &SourceManager, store: &Store) -> Vec<ParseItem> {
     out
 }
 
-/// 解析原始剧集地址为可直接播放的流地址
+/// 解析原始剧集地址（含直链、网盘、T4 与外置解析接口）为可播流地址
 pub async fn resolve_play_url(
     sources: &SourceManager,
     domains: &DomainPool,
     store: &Store,
     http: &HttpClient,
+    proxy: &LocalProxy,
+    netdisk: &NetdiskManager,
     raw_url: &str,
     site_key: Option<&str>,
     flag: Option<&str>,
 ) -> ParseResult {
     let trimmed = raw_url.trim();
+    if trimmed.starts_with("netdisk://") {
+        return match netdisk.resolve_netdisk_play(store, http, proxy, trimmed).await {
+            Ok(res) => ParseResult {
+                ok: true,
+                url: res.transcode_url.unwrap_or(res.url),
+                source: format!("netdisk:{}", res.provider.as_str()),
+                headers: None,
+                message: None,
+            },
+            Err(err) => ParseResult {
+                ok: false,
+                url: trimmed.to_string(),
+                source: "netdisk".into(),
+                headers: None,
+                message: Some(err),
+            },
+        };
+    }
     if is_direct_media(trimmed) {
         return ParseResult {
             ok: true,

@@ -3,12 +3,14 @@
 pub mod category;
 pub mod cms;
 pub mod config;
+pub mod danmaku;
 pub mod detail;
 pub mod hls_ads;
 pub mod home;
 pub mod html_rules;
 pub mod http;
 pub mod library;
+pub mod netdisk;
 pub mod parse;
 pub mod player;
 pub mod presets;
@@ -26,6 +28,7 @@ use hls_ads::FilteredPlaylist;
 use home::HomeCache;
 use http::HttpClient;
 use library::{FavoriteInput, HistoryInput, LibrarySnapshot, ToggleFavoriteResult};
+use netdisk::{NetdiskCleanSummary, NetdiskExportPayload, NetdiskImportResult, NetdiskManager};
 use proxy::LocalProxy;
 use search::SearchCoordinator;
 use serde::Serialize;
@@ -35,11 +38,15 @@ use sources::{SourceManager, SourcePatch};
 use spider::DomainPool;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use store::Store;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use types::{
-    CategoryBucket, CategoryPage, ConfigSource, HomeSection, ParseResult, PlayerInfo,
-    SearchOptions, SearchProgress, SearchResponse, Site, SourcePresetInfo, TestResult, VodDetail,
+    CategoryBucket, CategoryPage, ConfigSource, DanmakuAnimeOption, DanmakuLoadResult,
+    DanmakuSource, HomeSection, NetdiskAccountStatus, NetdiskPlayResult, NetdiskProviderId,
+    ParseResult, PlayerInfo, QrLoginSession, QrPollResult, SearchOptions, SearchProgress,
+    SearchResponse, Site, SourcePresetInfo, TestResult, VodDetail,
 };
 
 /// 挂载在 Tauri 上的全局共享应用状态
@@ -52,6 +59,7 @@ pub struct AppState {
     pub search: SearchCoordinator,
     pub home_cache: HomeCache,
     pub category_cache: CategoryCache,
+    pub netdisk: NetdiskManager,
     pub data_dir: PathBuf,
 }
 
@@ -366,6 +374,7 @@ async fn detail_get(
         &state.domains,
         &state.store,
         &state.http,
+        &state.netdisk,
         &site_key,
         &vod_id,
     )
@@ -433,6 +442,8 @@ async fn parse_resolve(
         &state.domains,
         &state.store,
         &state.http,
+        &state.proxy,
+        &state.netdisk,
         &url,
         site_key.as_deref(),
         flag.as_deref(),
@@ -456,6 +467,199 @@ fn player_open(
     player::open_in_player(&state.store, &url, title.as_deref())
 }
 
+/// 跨源搜索弹幕剧目列表
+#[tauri::command]
+async fn danmaku_search(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<Vec<DanmakuAnimeOption>, String> {
+    Ok(danmaku::search_danmaku(&state.store, &state.http, &keyword).await)
+}
+
+/// 加载指定弹幕来源与集数的弹幕列表
+#[tauri::command]
+async fn danmaku_load_episode(
+    state: State<'_, AppState>,
+    source: DanmakuSource,
+    episode_id: String,
+    title: Option<String>,
+    episode_title: Option<String>,
+    anime_id: Option<String>,
+) -> Result<DanmakuLoadResult, String> {
+    Ok(danmaku::load_danmaku_episode(
+        &state.store,
+        &state.http,
+        source,
+        &episode_id,
+        title,
+        episode_title,
+        anime_id,
+    )
+    .await)
+}
+
+/// 自动匹配影片标题与集数并加载弹幕
+#[tauri::command]
+async fn danmaku_match(
+    state: State<'_, AppState>,
+    title: Option<String>,
+    ep_name: Option<String>,
+    ep_index: Option<usize>,
+    anime_id: Option<String>,
+    source: Option<DanmakuSource>,
+) -> Result<DanmakuLoadResult, String> {
+    Ok(danmaku::match_and_load_danmaku(
+        &state.store,
+        &state.http,
+        title.as_deref(),
+        ep_name.as_deref(),
+        ep_index,
+        anime_id.as_deref(),
+        source,
+    )
+    .await)
+}
+
+/// 从远程 HTTP/HTTPS 链接加载并解析弹幕
+#[tauri::command]
+async fn danmaku_load_url(state: State<'_, AppState>, url: String) -> Result<DanmakuLoadResult, String> {
+    Ok(danmaku::load_danmaku_from_url(&state.http, &url).await)
+}
+
+/// 从本地文件路径加载并解析弹幕
+#[tauri::command]
+async fn danmaku_load_file(file_path: String) -> Result<DanmakuLoadResult, String> {
+    Ok(danmaku::load_danmaku_from_file(&file_path).await)
+}
+
+/// 测试自定义弹幕接口或内置直连弹幕源连通性
+#[tauri::command]
+async fn danmaku_test(
+    state: State<'_, AppState>,
+    api_base: Option<String>,
+) -> Result<TestResult, String> {
+    Ok(danmaku::test_danmaku_source(&state.store, &state.http, api_base.as_deref()).await)
+}
+
+/// 返回全部网盘的对外脱敏账号状态
+#[tauri::command]
+fn netdisk_list_accounts(state: State<'_, AppState>) -> Vec<NetdiskAccountStatus> {
+    state.netdisk.list_accounts(&state.store)
+}
+
+/// 检测单个或全部网盘账号在线状态
+#[tauri::command]
+async fn netdisk_check_accounts(
+    state: State<'_, AppState>,
+    provider: Option<NetdiskProviderId>,
+) -> Result<Vec<NetdiskAccountStatus>, String> {
+    Ok(state
+        .netdisk
+        .check_accounts(&state.store, &state.http, provider)
+        .await)
+}
+
+/// 发起指定网盘扫码登录会话
+#[tauri::command]
+async fn netdisk_start_qr(
+    state: State<'_, AppState>,
+    provider: NetdiskProviderId,
+) -> Result<QrLoginSession, String> {
+    state.netdisk.start_qr_login(&state.http, provider).await
+}
+
+/// 轮询指定扫码会话登录状态
+#[tauri::command]
+async fn netdisk_poll_qr(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<QrPollResult, String> {
+    Ok(state
+        .netdisk
+        .poll_qr_login(&state.store, &state.http, &session_id)
+        .await)
+}
+
+/// 取消指定扫码登录会话
+#[tauri::command]
+async fn netdisk_cancel_qr(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    state.netdisk.cancel_qr_login(&session_id).await;
+    Ok(())
+}
+
+/// 手动保存并校验网盘 Cookie / Refresh Token
+#[tauri::command]
+async fn netdisk_set_manual(
+    state: State<'_, AppState>,
+    provider: NetdiskProviderId,
+    credential: String,
+) -> Result<NetdiskAccountStatus, String> {
+    state
+        .netdisk
+        .set_manual_credential(&state.store, &state.http, provider, &credential)
+        .await
+}
+
+/// 注销指定网盘账号
+#[tauri::command]
+async fn netdisk_logout(
+    state: State<'_, AppState>,
+    provider: NetdiskProviderId,
+) -> Result<Vec<NetdiskAccountStatus>, String> {
+    state.netdisk.logout(&state.store, provider).await
+}
+
+/// 将 `netdisk://` 剧集地址按需转存并转为本地代理可播地址
+#[tauri::command]
+async fn netdisk_resolve_play(
+    state: State<'_, AppState>,
+    uri: String,
+) -> Result<NetdiskPlayResult, String> {
+    state
+        .netdisk
+        .resolve_netdisk_play(&state.store, &state.http, &state.proxy, &uri)
+        .await
+}
+
+/// 清理指定或全部网盘临时转存缓存
+#[tauri::command]
+async fn netdisk_clean_cache(
+    state: State<'_, AppState>,
+    provider: Option<NetdiskProviderId>,
+) -> Result<NetdiskCleanSummary, String> {
+    Ok(state
+        .netdisk
+        .clean_cache(&state.store, &state.http, provider)
+        .await)
+}
+
+/// 读取供用户主动复制的指定网盘凭证与标签
+#[tauri::command]
+fn netdisk_get_credential_for_copy(
+    state: State<'_, AppState>,
+    provider: NetdiskProviderId,
+) -> Result<(String, String), String> {
+    state.netdisk.get_credential_for_copy(&state.store, provider)
+}
+
+/// 构建用于导出的网盘凭证 JSON 数据
+#[tauri::command]
+fn netdisk_export_data(state: State<'_, AppState>) -> (NetdiskExportPayload, usize) {
+    state.netdisk.build_export_data(&state.store)
+}
+
+/// 从 JSON 对象导入网盘凭证并逐个校验状态
+#[tauri::command]
+async fn netdisk_import_data(
+    state: State<'_, AppState>,
+    raw: Value,
+) -> Result<NetdiskImportResult, String> {
+    state
+        .netdisk
+        .import_data(&state.store, &state.http, &raw)
+        .await
+}
+
 /// 构建并运行 Tauri 2 应用实例
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -463,7 +667,9 @@ pub fn run() {
     let http = HttpClient::new();
     let proxy = LocalProxy::new(http.inner().clone());
     let store = Store::new(data_dir.clone());
-    tauri::Builder::default()
+    let netdisk = NetdiskManager::new();
+    let cleaned_on_exit = Arc::new(AtomicBool::new(false));
+    let app = tauri::Builder::default()
         .manage(AppState {
             store,
             http,
@@ -473,7 +679,15 @@ pub fn run() {
             search: SearchCoordinator::new(),
             home_cache: HomeCache::new(),
             category_cache: CategoryCache::new(),
+            netdisk,
             data_dir,
+        })
+        .setup(|app| {
+            let state = app.state::<AppState>();
+            state
+                .netdisk
+                .spawn_periodic_cleanup(state.store.clone(), state.http.clone());
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -511,7 +725,41 @@ pub fn run() {
             parse_resolve,
             player_detect,
             player_open,
+            danmaku_search,
+            danmaku_load_episode,
+            danmaku_match,
+            danmaku_load_url,
+            danmaku_load_file,
+            danmaku_test,
+            netdisk_list_accounts,
+            netdisk_check_accounts,
+            netdisk_start_qr,
+            netdisk_poll_qr,
+            netdisk_cancel_qr,
+            netdisk_set_manual,
+            netdisk_logout,
+            netdisk_resolve_play,
+            netdisk_clean_cache,
+            netdisk_get_credential_for_copy,
+            netdisk_export_data,
+            netdisk_import_data,
         ])
-        .run(tauri::generate_context!())
-        .expect("启动 TVBox Desktop 失败");
+        .build(tauri::generate_context!())
+        .expect("构建 TVBox Desktop 失败");
+
+    app.run(move |app_handle, event| {
+        if matches!(event, RunEvent::Exit) && !cleaned_on_exit.swap(true, Ordering::SeqCst) {
+            let state = app_handle.state::<AppState>();
+            let nd = state.netdisk.clone();
+            let st = state.store.clone();
+            let http = state.http.clone();
+            tauri::async_runtime::block_on(async move {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    nd.cleanup_all_on_quit(&st, &http),
+                )
+                .await;
+            });
+        }
+    });
 }

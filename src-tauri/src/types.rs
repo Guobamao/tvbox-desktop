@@ -245,6 +245,10 @@ pub struct Episode {
     pub name: String,
     pub url: String,
     pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<NetdiskProviderId>,
 }
 
 /// 单个播放线路及其剧集列表
@@ -399,4 +403,197 @@ pub struct ParseResult {
     pub headers: Option<HashMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+/// 弹幕来源标识
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DanmakuSource {
+    Dandan,
+    Tencent,
+    Bilibili,
+    Iqiyi,
+    Youku,
+}
+
+impl DanmakuSource {
+    /// 返回弹幕来源的中文展示名
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dandan => "自定义弹幕源",
+            Self::Tencent => "腾讯视频",
+            Self::Bilibili => "哔哩哔哩",
+            Self::Iqiyi => "爱奇艺",
+            Self::Youku => "优酷",
+        }
+    }
+}
+
+/// 单条标准弹幕数据
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DanmakuItem {
+    pub text: String,
+    pub time: f64,
+    pub mode: u8,
+    pub color: String,
+}
+
+/// 弹幕剧目下的单集选项
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DanmakuEpisodeOption {
+    pub id: String,
+    pub title: String,
+    pub source: DanmakuSource,
+}
+
+/// 弹幕搜索命中的剧目选项
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DanmakuAnimeOption {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<String>,
+    pub source: DanmakuSource,
+    pub episodes: Vec<DanmakuEpisodeOption>,
+}
+
+/// 弹幕加载结果
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DanmakuLoadResult {
+    pub ok: bool,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anime_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_id: Option<String>,
+    pub items: Vec<DanmakuItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 网盘提供商标识
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetdiskProviderId {
+    Quark,
+    Uc,
+    Alipan,
+    Baidu,
+    Tianyi,
+    Pan115,
+}
+
+impl NetdiskProviderId {
+    /// 返回网盘标识对应的字符串名称
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quark => "quark",
+            Self::Uc => "uc",
+            Self::Alipan => "alipan",
+            Self::Baidu => "baidu",
+            Self::Tianyi => "tianyi",
+            Self::Pan115 => "pan115",
+        }
+    }
+
+    /// 从字符串解析网盘标识
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "quark" => Some(Self::Quark),
+            "uc" => Some(Self::Uc),
+            "alipan" | "aliyundrive" => Some(Self::Alipan),
+            "baidu" => Some(Self::Baidu),
+            "tianyi" => Some(Self::Tianyi),
+            "pan115" | "115" => Some(Self::Pan115),
+            _ => None,
+        }
+    }
+}
+
+/// 对外暴露的网盘账号脱敏状态
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetdiskAccountStatus {
+    pub provider: NetdiskProviderId,
+    pub name: String,
+    pub supported: bool,
+    pub logged_in: bool,
+    pub expired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vip_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_hint: Option<String>,
+    pub cache_dir_name: String,
+    pub cache_file_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 详情页解析网盘分享时生成的提示信息
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetdiskShareNotice {
+    pub provider: NetdiskProviderId,
+    pub share_url: String,
+    pub reason: String,
+    pub message: String,
+}
+
+/// 对外暴露的扫码登录会话信息
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrLoginSession {
+    pub session_id: String,
+    pub provider: NetdiskProviderId,
+    pub qr_url: String,
+    pub qr_image_data_url: String,
+    pub expires_at: u64,
+}
+
+/// 扫码登录轮询结果
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrPollResult {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<NetdiskAccountStatus>,
+}
+
+/// 播放字幕轨道信息
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubtitleTrack {
+    pub name: String,
+    pub url: String,
+    pub format: String,
+}
+
+/// 对外返回的网盘单集解析结果（直链经本地代理转发，不暴露明文凭证）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetdiskPlayResult {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcode_url: Option<String>,
+    pub file_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+    pub format: String,
+    pub provider: NetdiskProviderId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<Vec<SubtitleTrack>>,
 }

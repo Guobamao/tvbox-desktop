@@ -122,12 +122,14 @@ pub fn rewrite_m3u8(body: &str, base_url: &str, proxy_endpoint: &str) -> String 
         .join("\n")
 }
 
-/// 直链媒体流代理令牌对应的上游信息与字节计数
+/// 直链媒体流代理令牌对应的上游信息、静态响应体与字节计数
 struct StreamEntry {
     url: String,
     headers: HashMap<String, String>,
     expires_at: Instant,
     bytes_downloaded: Arc<AtomicU64>,
+    static_body: Option<bytes::Bytes>,
+    content_type: Option<String>,
 }
 
 /// HLS 代理令牌对应的入口地址与请求头
@@ -214,6 +216,39 @@ impl LocalProxy {
             headers,
             expires_at: Instant::now() + ttl_secs.map(Duration::from_secs).unwrap_or(DEFAULT_TTL),
             bytes_downloaded: Arc::new(AtomicU64::new(0)),
+            static_body: None,
+            content_type: None,
+        };
+        let state = self.state.get().unwrap();
+        state.streams.lock().await.insert(token.clone(), entry);
+        Ok(format!("http://127.0.0.1:{port}/stream/{token}/{encoded_name}"))
+    }
+
+    /// 注册静态内存内容流令牌（如百度网盘预取的转码 m3u8）
+    pub async fn register_static_stream(
+        &self,
+        url: String,
+        headers: HashMap<String, String>,
+        file_name: Option<String>,
+        body: Vec<u8>,
+        content_type: &str,
+        ttl_secs: Option<u64>,
+    ) -> Result<String, String> {
+        let port = self.ensure_started().await?;
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            &uuid::Uuid::new_v4().simple().to_string()[..16]
+        );
+        let name = sanitize_file_name(file_name.as_deref().unwrap_or("transcode.m3u8"));
+        let encoded_name: String = form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let entry = StreamEntry {
+            url,
+            headers,
+            expires_at: Instant::now() + ttl_secs.map(Duration::from_secs).unwrap_or(DEFAULT_TTL),
+            bytes_downloaded: Arc::new(AtomicU64::new(0)),
+            static_body: Some(bytes::Bytes::from(body)),
+            content_type: Some(content_type.to_string()),
         };
         let state = self.state.get().unwrap();
         state.streams.lock().await.insert(token.clone(), entry);
@@ -371,13 +406,15 @@ async fn handle_stream(
     method: Method,
     req_headers: HeaderMap,
 ) -> Response {
-    let (target_url, headers, counter) = {
+    let (target_url, headers, counter, static_body, static_ct) = {
         let mut map = state.streams.lock().await;
         match map.get(&token) {
             Some(entry) if entry.expires_at > Instant::now() => (
                 entry.url.clone(),
                 entry.headers.clone(),
                 entry.bytes_downloaded.clone(),
+                entry.static_body.clone(),
+                entry.content_type.clone(),
             ),
             Some(_) => {
                 map.remove(&token);
@@ -386,6 +423,26 @@ async fn handle_stream(
             None => return cors_text(StatusCode::GONE, "Stream token expired"),
         }
     };
+
+    if let Some(body) = static_body {
+        let ct = static_ct.unwrap_or_else(|| "application/octet-stream".to_string());
+        let len = body.len();
+        let builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::CONTENT_TYPE, ct)
+            .header(header::CONTENT_LENGTH, len.to_string());
+        if method == Method::HEAD {
+            return builder
+                .body(Body::empty())
+                .unwrap_or_else(|_| cors_text(StatusCode::INTERNAL_SERVER_ERROR, "Body error"));
+        }
+        counter.fetch_add(len as u64, Ordering::Relaxed);
+        return builder
+            .body(Body::from(body))
+            .unwrap_or_else(|_| cors_text(StatusCode::INTERNAL_SERVER_ERROR, "Body error"));
+    }
 
     let req_method = if method == Method::HEAD {
         reqwest::Method::HEAD
@@ -445,10 +502,94 @@ async fn handle_stream(
     }
 
     let stream = res.bytes_stream();
-    let counted = futures_counted(stream, counter);
+    let range_is_start = req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().starts_with("bytes=0-"))
+        .unwrap_or(true);
+    let body_stream: Body = if req_method == reqwest::Method::GET && range_is_start {
+        Body::from_stream(StripPrefixStream::new(stream, counter))
+    } else {
+        Body::from_stream(futures_counted(stream, counter))
+    };
     builder
-        .body(Body::from_stream(counted))
+        .body(body_stream)
         .unwrap_or_else(|_| cors_text(StatusCode::INTERNAL_SERVER_ERROR, "Body error"))
+}
+
+/// 在流首块自动检测并剥离伪装前缀字节，同时累加已传输字节数
+struct StripPrefixStream<S> {
+    inner: S,
+    counter: Arc<AtomicU64>,
+    checked: bool,
+    probe: Vec<u8>,
+}
+
+impl<S> StripPrefixStream<S> {
+    /// 创建带首块伪装头检测的流包装器
+    fn new(inner: S, counter: Arc<AtomicU64>) -> Self {
+        Self {
+            inner,
+            counter,
+            checked: false,
+            probe: Vec::new(),
+        }
+    }
+}
+
+impl<S> futures_core::Stream for StripPrefixStream<S>
+where
+    S: futures_core::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Unpin,
+{
+    type Item = Result<bytes::Bytes, reqwest::Error>;
+
+    /// 轮询底层字节流并在首块凑够探测长度后剔除伪装前缀
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        loop {
+            match std::pin::Pin::new(&mut self.inner).poll_next(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => {
+                    if !self.checked && !self.probe.is_empty() {
+                        self.checked = true;
+                        let buf = std::mem::take(&mut self.probe);
+                        let (offset, _) = detect_fake_prefix(&buf);
+                        let out = if offset > 0 && offset < buf.len() {
+                            bytes::Bytes::copy_from_slice(&buf[offset..])
+                        } else {
+                            bytes::Bytes::from(buf)
+                        };
+                        self.counter.fetch_add(out.len() as u64, Ordering::Relaxed);
+                        return Poll::Ready(Some(Ok(out)));
+                    }
+                    return Poll::Ready(None);
+                }
+                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
+                Poll::Ready(Some(Ok(chunk))) => {
+                    if self.checked {
+                        self.counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                        return Poll::Ready(Some(Ok(chunk)));
+                    }
+                    self.probe.extend_from_slice(&chunk);
+                    if self.probe.len() >= PROBE_BYTES {
+                        self.checked = true;
+                        let buf = std::mem::take(&mut self.probe);
+                        let (offset, _) = detect_fake_prefix(&buf);
+                        let out = if offset > 0 && offset < buf.len() {
+                            bytes::Bytes::copy_from_slice(&buf[offset..])
+                        } else {
+                            bytes::Bytes::from(buf)
+                        };
+                        self.counter.fetch_add(out.len() as u64, Ordering::Relaxed);
+                        return Poll::Ready(Some(Ok(out)));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// 将响应字节流包装为带累计字节计数的流

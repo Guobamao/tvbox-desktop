@@ -7,7 +7,7 @@
 | 决策项 | 结论 |
 | --- | --- |
 | **核心驱动力** | 大幅减小安装包体积（`115 MB` → 约 `10–15 MB`）与常驻内存占用，并借机重构代码与界面 |
-| **首版功能边界** | 支持 CMS / HTML / Wogg + FishCloud / T4 内置适配 + 四大网盘（夸克/UC/阿里/百度）+ 直播 + 弹幕 + M3U8 去广告；**首版砍掉外置 JS 蜘蛛（`js_spider`）**，后续如确有需求再评估 QuickJS |
+| **首版功能边界** | 支持 CMS / HTML / Wogg + FishCloud / T4 内置适配 + 四大网盘（夸克/UC/阿里/百度）+ 弹幕 + M3U8 去广告；**首版不包含电视直播与外置 JS 蜘蛛（`js_spider`）**，后续如确有需求再评估 |
 | **播放器内核** | 沿用 **ArtPlayer + hls.js（WebView2）**；复杂编码（HEVC/MKV/杜比音轨）继续一键拉起本机外部播放器，代码层预留将来嵌入 `libmpv` 的抽象边界 |
 | **数据兼容性** | 保持便携 `<exeDir>/data/` 目录与 1.x 的 JSON 数据格式（`settings.json`、`sources.json`、`sites.json`、`library.json`、`netdisk.json`）1:1 兼容，覆盖升级无缝保留订阅、收藏历史与网盘登录态 |
 | **界面重设计** | 待 Tauri 2 骨架与核心后端跑通后，出几套视觉方案再拍板（继续完整兼容浅色 / 深色 / 跟随系统三态主题） |
@@ -35,7 +35,7 @@
 - **Phase 0（当前）**：创建 `v2-tauri` 分支，搭好最小可运行 Tauri 2 骨架、便携 `data/` 路径解析与 `app_info` IPC 闭环。
 - **Phase 1（数据与代理底座）**：迁入 `store`/`settings`/`library`/`http`/`axum` 本地代理与 M3U8 广告过滤（用 Rust `cargo test` 复刻 `hls-ads.test.mjs`）。
 - **Phase 2（核心点播链路）**：迁入 `sources`/`sites`/CMS/HTML/Wogg+FishCloud/T4/`search`/`detail`/`home`/`category`/`parse`/`player`，打通搜索→详情→播放闭环。
-- **Phase 3（直播、弹幕与网盘）**：迁入直播解析与体检、弹幕服务、四大网盘账号与防爆盘缓存。
+- **Phase 3（弹幕与网盘）**：迁入弹幕服务、四大网盘账号与防爆盘缓存（已移除直播功能）。
 - **Phase 4（新界面与测试）**：确定 2.0 视觉方案，接入新 React 19 前端（保留 ArtPlayer + hls.js 与 `libmpv` 扩展口），建立 Rust 单测 + WebDriver/Playwright 回归。
 - **Phase 5（打包与发布）**：配置 NSIS 自定义脚本（覆盖升级/卸载保留安装目录 `data/`），对比安装包体积、冷启动与内存占用，发布 `v2.0.0`。
 
