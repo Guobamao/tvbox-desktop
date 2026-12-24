@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TVBox Desktop 2.0</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f9;
+        --card: #ffffff;
+        --text: #111827;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+        --accent: #2563eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1115;
+          --card: #171a21;
+          --text: #f3f4f6;
+          --muted: #9ca3af;
+          --border: #262b36;
+          --accent: #60a5fa;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      .card {
+        width: min(560px, 92vw);
+        padding: 28px;
+        border-radius: 16px;
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+      h1 { margin: 0 0 6px; font-size: 20px; }
+      p { margin: 0 0 18px; color: var(--muted); }
+      dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 8px 12px;
+        font-size: 13px;
+      }
+      dt { color: var(--muted); }
+      dd { margin: 0; word-break: break-all; font-family: ui-monospace, Consolas, monospace; }
+      .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        color: var(--accent);
+        border: 1px solid var(--border);
+        margin-bottom: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <span class="badge">v2-tauri · Phase 0 Skeleton</span>
+      <h1>TVBox Desktop 2.0</h1>
+      <p>Rust + Tauri 2 最小可运行骨架已就绪。后续界面方案定稿后，将接入全新 React 前端与 Rust 后端服务。</p>
+      <dl id="info">
+        <dt>状态</dt><dd>正在读取 Tauri IPC…</dd>
+      </dl>
+    </main>
+    <script>
+      const box = document.getElementById('info')
+      const invoke = window.__TAURI__?.core?.invoke
+      if (!invoke) {
+        box.innerHTML = '<dt>状态</dt><dd>未检测到 Tauri 运行时（请通过 Tauri 窗口启动）</dd>'
+      } else {
+        invoke('app_info')
+          .then((info) => {
+            box.innerHTML = `
+              <dt>版本</dt><dd>${info.version}</dd>
+              <dt>架构</dt><dd>${info.arch}</dd>
+              <dt>便携数据目录</dt><dd>${info.data_dir}</dd>
+              <dt>目录已存在</dt><dd>${info.data_dir_exists ? '是（可无缝兼容 1.x JSON）' : '否（首次运行待创建）'}</dd>
+            `
+          })
+          .catch((err) => {
+            box.innerHTML = `<dt>错误</dt><dd>${String(err)}</dd>`
+          })
+      }
+    </script>
+  </body>
+</html>
