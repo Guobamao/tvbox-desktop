@@ -1,4 +1,4 @@
-# TVBox Desktop 2.0（Rust + Tauri 2）架构迁移路线图
+# TVBox Desktop（Rust + Tauri 2）架构迁移路线图
 
 > 分支：`v2-tauri`（基于 `main` 的 1.x 稳定版本切出；1.x 继续在 `main` 维护，互不影响）。
 

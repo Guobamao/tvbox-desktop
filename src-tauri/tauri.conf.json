@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "TVBox Desktop 2.0 (Tauri 2 骨架)",
+        "title": "TVBox Desktop (Tauri 2 骨架)",
         "width": 1120,
         "height": 720,
         "minWidth": 880,

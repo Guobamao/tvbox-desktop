@@ -1,0 +1,29 @@
+[package]
+name = "tvbox-desktop"
+version = "2.0.0-alpha.0"
+description = "TVBox Desktop (Rust + Tauri 2)"
+edition = "2021"
+
+[lib]
+name = "tvbox_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "net"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "deflate"] }
+encoding_rs = "0.8"
+regex = "1"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+unicode-normalization = "0.1"
+bytes = "1"
+futures-core = "0.3"
