@@ -163,6 +163,14 @@ export const api = {
     toggleMaximize: async () => {
       if (isTauriRuntime()) await getCurrentWindow().toggleMaximize();
     },
+    isMaximized: async (): Promise<boolean> => {
+      if (!isTauriRuntime()) return false;
+      return getCurrentWindow().isMaximized();
+    },
+    onResized: async (cb: () => void): Promise<UnlistenFn> => {
+      if (!isTauriRuntime()) return () => {};
+      return getCurrentWindow().onResized(() => cb());
+    },
     close: async () => {
       if (isTauriRuntime()) await getCurrentWindow().close();
     },
