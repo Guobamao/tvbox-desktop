@@ -194,6 +194,7 @@ export function HomePage() {
 
   const [siteMenuOpen, setSiteMenuOpen] = useState(false);
   const siteMenuRef = useRef<HTMLDivElement>(null);
+  const loadedSiteKeyRef = useRef<string>(initialSnap ? initialSnap.siteKey : '');
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newSubName, setNewSubName] = useState('');
@@ -204,32 +205,6 @@ export function HomePage() {
   const homeContentReady =
     sources.length === 0 || !activeSiteKey || (!loadingHome && !loadingBrowse && (sections.length > 0 || browseItems.length > 0));
   useScrollMemory('home', homeContentReady);
-
-  // Keep in-memory snapshot synced so returning to Home renders immediately with exact height & scroll
-  useEffect(() => {
-    if (!activeSiteKey) return;
-    homeViewSnapshot = {
-      siteKey: activeSiteKey,
-      sections,
-      buckets,
-      activeBucket,
-      activeSub,
-      browseItems,
-      browsePage,
-      browseHasMore,
-      heroIdx,
-    };
-  }, [
-    activeSiteKey,
-    sections,
-    buckets,
-    activeBucket,
-    activeSub,
-    browseItems,
-    browsePage,
-    browseHasMore,
-    heroIdx,
-  ]);
 
   // Close home-site dropdown on outside click or Escape
   useEffect(() => {
@@ -260,11 +235,13 @@ export function HomePage() {
   // Fetch home sections and category tree whenever active home site changes (reuse snapshot when returning)
   useEffect(() => {
     if (!isTauriRuntime() || !activeSiteKey) {
+      loadedSiteKeyRef.current = '';
       setSections([]);
       setBuckets([]);
       return;
     }
     if (homeViewSnapshot && homeViewSnapshot.siteKey === activeSiteKey && homeViewSnapshot.sections.length > 0) {
+      loadedSiteKeyRef.current = activeSiteKey;
       setSections(homeViewSnapshot.sections);
       setBuckets(homeViewSnapshot.buckets);
       setActiveBucket(homeViewSnapshot.activeBucket);
@@ -276,14 +253,20 @@ export function HomePage() {
       return;
     }
     let cancelled = false;
+    loadedSiteKeyRef.current = '';
+    homeViewSnapshot = null;
     setLoadingHome(true);
+    setSections([]);
+    setBuckets([]);
     setActiveBucket('全部');
     setActiveSub('');
     setBrowseItems([]);
+    setBrowseHasMore(false);
     setHeroIdx(0);
     Promise.all([api.homeList(false), api.categoryList()])
       .then(([sec, cats]) => {
         if (cancelled) return;
+        loadedSiteKeyRef.current = activeSiteKey;
         setSections(sec);
         setBuckets(cats);
       })
@@ -297,6 +280,32 @@ export function HomePage() {
       cancelled = true;
     };
   }, [activeSiteKey, showToast]);
+
+  // Keep in-memory snapshot synced only for the site whose data is actually loaded
+  useEffect(() => {
+    if (!activeSiteKey || loadedSiteKeyRef.current !== activeSiteKey) return;
+    homeViewSnapshot = {
+      siteKey: activeSiteKey,
+      sections,
+      buckets,
+      activeBucket,
+      activeSub,
+      browseItems,
+      browsePage,
+      browseHasMore,
+      heroIdx,
+    };
+  }, [
+    activeSiteKey,
+    sections,
+    buckets,
+    activeBucket,
+    activeSub,
+    browseItems,
+    browsePage,
+    browseHasMore,
+    heroIdx,
+  ]);
 
   const homeVods = useMemo(() => {
     const seen = new Set<string>();
@@ -490,6 +499,8 @@ export function HomePage() {
 
   const selectHomeSite = async (siteKey: string) => {
     setSiteMenuOpen(false);
+    if (siteKey === activeSiteKey) return;
+    loadedSiteKeyRef.current = '';
     homeViewSnapshot = null;
     try {
       await updateSettings({ homeSites: [siteKey] });
