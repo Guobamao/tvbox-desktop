@@ -1,6 +1,6 @@
 //! 内置网盘蜘蛛与 T4 协议适配层，提供多备用域名健康切换、WAF 识别及 `wogg`/`fishcloud`/`t4` 解析
 
-use crate::html_rules::{absolutize, collapse_ws, select_doc};
+use crate::html_rules::{absolutize, collapse_ws, select_all, select_doc};
 use crate::http::{match_header_rules, HeaderRule, HttpClient, RequestOptions};
 use crate::netdisk::NetdiskManager;
 use crate::settings::get_settings;
@@ -741,6 +741,173 @@ pub async fn spider_search(
     }
 }
 
+/// 网盘蜘蛛详情页提取出的影片元信息集合
+struct SpiderDetailMeta {
+    vod_remarks: String,
+    vod_year: String,
+    vod_area: String,
+    vod_actor: String,
+    vod_director: String,
+    type_name: String,
+    vod_score: String,
+    vod_content: String,
+}
+
+/// 递归收集元素内文本并跳过展开/收起按钮、链接、脚本与样式节点
+fn collect_clean_intro_text(node: ElementRef<'_>, out: &mut String) {
+    for child in node.children() {
+        if let Some(text) = child.value().as_text() {
+            out.push_str(text);
+        } else if let Some(el_ref) = ElementRef::wrap(child) {
+            let tag = el_ref.value().name();
+            if matches!(tag, "a" | "script" | "style") {
+                continue;
+            }
+            let cls = el_ref.value().attr("class").unwrap_or("");
+            if cls.split_whitespace().any(|c| c == "zk_jj" || c == "sq_jj") {
+                continue;
+            }
+            collect_clean_intro_text(el_ref, out);
+        }
+    }
+}
+
+/// 从玩偶/木偶/鱼云等网盘蜘蛛详情页 HTML 提取年代、地区、演职员、评分与剧情简介
+fn parse_spider_detail_meta(doc: &Html) -> SpiderDetailMeta {
+    static YEAR_RE: OnceLock<Regex> = OnceLock::new();
+    static SCORE_RE: OnceLock<Regex> = OnceLock::new();
+    static FOLD_RE: OnceLock<Regex> = OnceLock::new();
+    let year_re = YEAR_RE.get_or_init(|| Regex::new(r"^(19|20)\d{2}$").unwrap());
+    let score_re = SCORE_RE.get_or_init(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
+    let fold_re = FOLD_RE.get_or_init(|| Regex::new(r"\[(?:展开全部|收起部分)\]").unwrap());
+
+    let mut vod_remarks = select_doc(doc, ".module-info-tag-link")
+        .into_iter()
+        .next()
+        .map(|el| collapse_ws(&el.text().collect::<String>()))
+        .unwrap_or_default();
+    let mut vod_year = String::new();
+    let mut vod_area = String::new();
+    let mut vod_actor = String::new();
+    let mut vod_director = String::new();
+    let mut type_name = String::new();
+    let mut vod_score = String::new();
+    let mut vod_content = select_doc(
+        doc,
+        ".module-info-introduction-content, .vod_content, .detail-content",
+    )
+    .into_iter()
+    .next()
+    .map(|el| collapse_ws(&el.text().collect::<String>()))
+    .unwrap_or_default();
+
+    let aux_tags: Vec<String> = select_doc(doc, ".video-info-aux a, .module-info-tag-link a")
+        .into_iter()
+        .map(|el| collapse_ws(&el.text().collect::<String>()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !aux_tags.is_empty() {
+        let year_idx = aux_tags.iter().position(|t| year_re.is_match(t));
+        if let Some(yi) = year_idx {
+            vod_year = aux_tags[yi].clone();
+            if let Some(area) = aux_tags.get(yi + 1) {
+                vod_area = area.clone();
+            }
+        }
+        let types: Vec<String> = aux_tags
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| year_idx.map(|yi| *i != yi && *i != yi + 1).unwrap_or(true))
+            .map(|(_, t)| t.clone())
+            .take(3)
+            .collect();
+        if !types.is_empty() {
+            type_name = types.join(" / ");
+        }
+    }
+
+    for row in select_doc(doc, ".video-info-items, .module-info-item") {
+        let label = select_all(row, Some(".video-info-itemtitle, .module-info-item-title"))
+            .into_iter()
+            .next()
+            .map(|el| collapse_ws(&el.text().collect::<String>()))
+            .unwrap_or_default();
+        if label.is_empty() {
+            continue;
+        }
+        let Some(val_node) = select_all(row, Some(".video-info-item, .module-info-item-content"))
+            .into_iter()
+            .next()
+        else {
+            continue;
+        };
+
+        let join_links = || -> String {
+            let links: Vec<String> = select_all(val_node, Some("a"))
+                .into_iter()
+                .map(|a| collapse_ws(&a.text().collect::<String>()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !links.is_empty() {
+                links.join(" / ")
+            } else {
+                collapse_ws(&val_node.text().collect::<String>())
+                    .trim_matches('/')
+                    .trim()
+                    .to_string()
+            }
+        };
+
+        if label.contains("导演") {
+            vod_director = join_links();
+        } else if label.contains("主演") || label.contains("演员") {
+            vod_actor = join_links();
+        } else if label.contains("年代") || label.contains("年份") || label.contains("上映") {
+            let v = join_links();
+            if !v.is_empty() {
+                vod_year = v;
+            }
+        } else if label.contains("地区") {
+            let v = join_links();
+            if !v.is_empty() {
+                vod_area = v;
+            }
+        } else if label.contains("备注") || label.contains("更新") || label.contains("状态") {
+            let v = collapse_ws(&val_node.text().collect::<String>());
+            if !v.is_empty() {
+                vod_remarks = v;
+            }
+        } else if label.contains("豆瓣") || label.contains("评分") {
+            let raw = val_node.text().collect::<String>();
+            if let Some(m) = score_re.find(&raw) {
+                vod_score = m.as_str().to_string();
+            }
+        } else if label.contains("剧情") || label.contains("简介") {
+            let target = select_all(val_node, Some(".sqjj_a"))
+                .into_iter()
+                .next()
+                .unwrap_or(val_node);
+            let mut raw = String::new();
+            collect_clean_intro_text(target, &mut raw);
+            let cleaned = fold_re.replace_all(&collapse_ws(&raw), "").trim().to_string();
+            if !cleaned.is_empty() {
+                vod_content = cleaned;
+            }
+        }
+    }
+
+    SpiderDetailMeta {
+        vod_remarks,
+        vod_year,
+        vod_area,
+        vod_actor,
+        vod_director,
+        type_name,
+        vod_score,
+        vod_content,
+    }
+}
+
 /// 抓取蜘蛛站点影片详情并将网盘分享链接解析为可播线路
 pub async fn spider_detail(
     domains: &DomainPool,
@@ -819,7 +986,7 @@ pub async fn spider_detail(
         format!("/index.php/voddetail/{vod_id}.html")
     };
     let (html, base_url) = fetch_html(domains, sources, store, http, site, &target).await?;
-    let (title, pic, content) = {
+    let (title, pic, meta) = {
         let doc = Html::parse_document(&html);
         let title = select_doc(&doc, ".module-info-heading h1, h1.page-title, .detail-title, h1")
             .into_iter()
@@ -839,12 +1006,8 @@ pub async fn spider_detail(
             .next()
             .map(|img| absolutize(&pick_attr(img, &["data-original", "data-src", "src"]), &base_url))
             .unwrap_or_default();
-        let content = select_doc(&doc, ".module-info-introduction-content, .vod_content, .detail-content")
-            .into_iter()
-            .next()
-            .map(|el| collapse_ws(&el.text().collect::<String>()))
-            .unwrap_or_default();
-        (title, pic, content)
+        let meta = parse_spider_detail_meta(&doc);
+        (title, pic, meta)
     };
 
     let share_urls = extract_share_links(&html);
@@ -863,14 +1026,14 @@ pub async fn spider_detail(
         vod_id: vod_id.to_string(),
         vod_name: title,
         vod_pic: pic,
-        vod_remarks: String::new(),
-        vod_year: String::new(),
-        vod_area: String::new(),
-        vod_actor: String::new(),
-        vod_director: String::new(),
-        type_name: String::new(),
-        vod_score: String::new(),
-        vod_content: content,
+        vod_remarks: meta.vod_remarks,
+        vod_year: meta.vod_year,
+        vod_area: meta.vod_area,
+        vod_actor: meta.vod_actor,
+        vod_director: meta.vod_director,
+        type_name: meta.type_name,
+        vod_score: meta.vod_score,
+        vod_content: meta.vod_content,
         site_key: site.key.clone(),
         site_name: site.name.clone(),
         source_id: site.source_id.clone(),
@@ -988,5 +1151,41 @@ mod tests {
         "#;
         let shares = extract_share_links(html);
         assert_eq!(shares.len(), 2);
+    }
+
+    #[test]
+    fn parses_wogg_detail_metadata_and_intro() {
+        let html = r##"
+            <div class="video-info-aux">
+                <a href="#">动画</a><a href="#">2025</a><a href="#">中国大陆</a>
+            </div>
+            <div class="video-info-items">
+                <span class="video-info-itemtitle">导演：</span>
+                <div class="video-info-item"><a href="#">张导</a></div>
+            </div>
+            <div class="video-info-items">
+                <span class="video-info-itemtitle">主演：</span>
+                <div class="video-info-item"><a href="#">张三</a><a href="#">李四</a></div>
+            </div>
+            <div class="video-info-items">
+                <span class="video-info-itemtitle">豆瓣：</span>
+                <div class="video-info-item">8.9分</div>
+            </div>
+            <div class="video-info-items">
+                <span class="video-info-itemtitle">剧情：</span>
+                <div class="video-info-item">
+                    <span class="sqjj_a">这是一段完整剧情简介[收起部分]<a class="sq_jj">收起</a></span>
+                </div>
+            </div>
+        "##;
+        let doc = Html::parse_document(html);
+        let meta = parse_spider_detail_meta(&doc);
+        assert_eq!(meta.vod_year, "2025");
+        assert_eq!(meta.vod_area, "中国大陆");
+        assert_eq!(meta.type_name, "动画");
+        assert_eq!(meta.vod_director, "张导");
+        assert_eq!(meta.vod_actor, "张三 / 李四");
+        assert_eq!(meta.vod_score, "8.9");
+        assert_eq!(meta.vod_content, "这是一段完整剧情简介");
     }
 }

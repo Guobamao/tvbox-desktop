@@ -997,7 +997,7 @@ impl NetdiskManager {
     /// 启动每 30 分钟一次的定时防爆盘清理（清理超过 24 小时的缓存记录）
     pub fn spawn_periodic_cleanup(&self, store: Store, http: HttpClient) {
         let mgr = self.clone();
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(30 * 60));
             interval.tick().await;
             loop {
