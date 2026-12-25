@@ -21,6 +21,35 @@ interface DanmakuMeta {
 
 type DrawerTab = 'episodes' | 'danmaku' | 'lines';
 type ActivePopover = 'settings' | 'speed' | null;
+type AudioBoostMode = 'auto' | 1 | 2 | 4 | 6 | 8;
+
+const AUDIO_BOOST_STORAGE_KEY = 'tvbox_audio_boost';
+const AUDIO_BOOST_OPTIONS: Array<{ value: AudioBoostMode; label: string }> = [
+  { value: 'auto', label: '自动' },
+  { value: 1, label: '关闭' },
+  { value: 2, label: '2×' },
+  { value: 4, label: '4×' },
+  { value: 6, label: '6×' },
+  { value: 8, label: '8×' },
+];
+
+function readSavedAudioBoost(): AudioBoostMode {
+  try {
+    const raw = localStorage.getItem(AUDIO_BOOST_STORAGE_KEY);
+    if (!raw || raw === 'auto') return 'auto';
+    const n = Number(raw);
+    return n === 1 || n === 2 || n === 4 || n === 6 || n === 8 ? n : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+function audioBoostLabel(mode: AudioBoostMode): string {
+  if (mode === 'auto') return '自动';
+  if (mode === 1) return '关闭';
+  if (mode === 4) return '电影 4×';
+  return `${mode}×`;
+}
 
 interface SeasonBucket {
   id: string;
@@ -129,6 +158,7 @@ export function PlayerPage({
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [audioBoost, setAudioBoost] = useState<AudioBoostMode>(() => readSavedAudioBoost());
   const [volSliderHover, setVolSliderHover] = useState(false);
   const [volSliderDragging, setVolSliderDragging] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -187,6 +217,8 @@ export function PlayerPage({
   const currentTimeRef = useRef(0);
   const volumeRef = useRef(1);
   const mutedRef = useRef(false);
+  const audioBoostRef = useRef<AudioBoostMode>(audioBoost);
+  const audioBoostApplyRef = useRef<((mode: AudioBoostMode) => void) | null>(null);
   const wheelAccumRef = useRef(0);
   const wheelResetTimerRef = useRef<number | null>(null);
   const playbackRateRef = useRef(1);
@@ -207,6 +239,7 @@ export function PlayerPage({
   currentTimeRef.current = currentTime;
   volumeRef.current = volume;
   mutedRef.current = muted;
+  audioBoostRef.current = audioBoost;
   playbackRateRef.current = playbackRate;
   resolvingRef.current = resolving;
   playErrorRef.current = playError;
@@ -825,6 +858,7 @@ export function PlayerPage({
     let mountedAlive = true;
     let noFrameTimer: number | null = null;
     let hlsIdleTimer: number | null = null;
+    let boostCleanup: (() => void) | null = null;
 
     const tryAutoFallback = (reason: string): boolean => {
       if (!mountedAlive || autoFallbackUsedRef.current) return false;
@@ -1036,10 +1070,123 @@ export function PlayerPage({
       }
     });
 
+    // Loudness-adaptive Web Audio boost chain for CORS-safe streams (local proxy / MSE HLS)
+    const canBoostAudio =
+      Boolean(/^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.test(streamUrl) || isHls) &&
+      typeof AudioContext !== 'undefined';
+
+    if (canBoostAudio && art.video) {
+      let audioCtx: AudioContext | null = null;
+      let analyserNode: AnalyserNode | null = null;
+      let gainNode: GainNode | null = null;
+      let limiterNode: DynamicsCompressorNode | null = null;
+      let boostTimer: number | null = null;
+      let currentMode: AudioBoostMode = audioBoostRef.current;
+      let autoGain = 1;
+      let sampleBuf: Float32Array<ArrayBuffer> | null = null;
+
+      const updateAutoGain = () => {
+        if (currentMode !== 'auto' || !audioCtx || !analyserNode || !gainNode || !art.video || art.video.paused) {
+          return;
+        }
+        if (!sampleBuf || sampleBuf.length !== analyserNode.fftSize) {
+          sampleBuf = new Float32Array(new ArrayBuffer(analyserNode.fftSize * 4));
+        }
+        analyserNode.getFloatTimeDomainData(sampleBuf);
+        let sumSq = 0;
+        let peak = 0;
+        for (let i = 0; i < sampleBuf.length; i += 1) {
+          const v = sampleBuf[i];
+          sumSq += v * v;
+          const av = v < 0 ? -v : v;
+          if (av > peak) peak = av;
+        }
+        const rms = Math.sqrt(sumSq / sampleBuf.length);
+        // Below -48 dBFS is silence/noise floor; keep current gain so we don't amplify hiss
+        if (rms < 0.004) return;
+
+        const targetRms = 0.085;
+        let desired = Math.max(1, Math.min(4.5, targetRms / rms));
+        if (peak * desired > 0.95) {
+          desired = Math.max(1, Math.min(desired, 0.95 / Math.max(peak, 0.01)));
+        }
+        // Fast drop / slow rise envelope prevents clipping spikes and pumping
+        const alpha = desired < autoGain ? 0.35 : 0.08;
+        autoGain += (desired - autoGain) * alpha;
+        gainNode.gain.setTargetAtTime(autoGain, audioCtx.currentTime, 0.08);
+        limiterNode?.ratio.setTargetAtTime(autoGain > 1.05 ? 20 : 1, audioCtx.currentTime, 0.04);
+      };
+
+      const applyBoostNode = (val: AudioBoostMode) => {
+        currentMode = val;
+        if (!audioCtx || !gainNode || !limiterNode) return;
+        const t = audioCtx.currentTime;
+        if (val === 'auto') {
+          gainNode.gain.setTargetAtTime(autoGain, t, 0.05);
+          limiterNode.ratio.setValueAtTime(20, t);
+        } else {
+          gainNode.gain.setValueAtTime(val, t);
+          limiterNode.ratio.setValueAtTime(val > 1 ? 20 : 1, t);
+        }
+      };
+
+      const ensureAudioGraph = () => {
+        if (!mountedAlive || !art.video) return;
+        if (!audioCtx) {
+          try {
+            audioCtx = new AudioContext();
+            const src = audioCtx.createMediaElementSource(art.video);
+            analyserNode = audioCtx.createAnalyser();
+            analyserNode.fftSize = 1024;
+            gainNode = audioCtx.createGain();
+            limiterNode = audioCtx.createDynamicsCompressor();
+            limiterNode.threshold.setValueAtTime(-1.5, audioCtx.currentTime);
+            limiterNode.knee.setValueAtTime(2, audioCtx.currentTime);
+            limiterNode.attack.setValueAtTime(0.002, audioCtx.currentTime);
+            limiterNode.release.setValueAtTime(0.15, audioCtx.currentTime);
+            src.connect(analyserNode);
+            analyserNode.connect(gainNode);
+            gainNode.connect(limiterNode);
+            limiterNode.connect(audioCtx.destination);
+            applyBoostNode(currentMode);
+            boostTimer = window.setInterval(updateAutoGain, 120);
+          } catch {
+            audioCtx = null;
+          }
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
+      };
+
+      audioBoostApplyRef.current = (mode: AudioBoostMode) => {
+        ensureAudioGraph();
+        applyBoostNode(mode);
+      };
+
+      art.on('play', ensureAudioGraph);
+      art.on('video:play', ensureAudioGraph);
+
+      boostCleanup = () => {
+        audioBoostApplyRef.current = null;
+        if (boostTimer !== null) {
+          window.clearInterval(boostTimer);
+          boostTimer = null;
+        }
+        if (audioCtx) {
+          void audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+      };
+    } else {
+      audioBoostApplyRef.current = null;
+    }
+
     return () => {
       mountedAlive = false;
       if (noFrameTimer) window.clearTimeout(noFrameTimer);
       if (hlsIdleTimer) window.clearInterval(hlsIdleTimer);
+      boostCleanup?.();
       window.clearInterval(progressTimer);
       saveProgress();
       if (hlsRef.current) {
@@ -1139,6 +1286,21 @@ export function PlayerPage({
       setPlaybackRate(rate);
       setActivePopover(null);
       showOsd(`${rate}x 倍速`);
+    },
+    [showOsd],
+  );
+
+  const applyAudioBoost = useCallback(
+    (mode: AudioBoostMode) => {
+      setAudioBoost(mode);
+      audioBoostRef.current = mode;
+      try {
+        localStorage.setItem(AUDIO_BOOST_STORAGE_KEY, String(mode));
+      } catch {
+        // ignore storage quota errors
+      }
+      audioBoostApplyRef.current?.(mode);
+      showOsd(`音量增强：${audioBoostLabel(mode)}`);
     },
     [showOsd],
   );
@@ -1520,6 +1682,10 @@ export function PlayerPage({
     resolution.width > 0 && resolution.height > 0 ? `${resolution.width}×${resolution.height}` : '';
   const showTopTelemetry = Boolean(resolutionText || speedText);
   const canExternalPlay = Boolean(netdiskStreams?.originalUrl || streamUrl);
+  const canBoostAudio =
+    Boolean(streamUrl) &&
+    Boolean(/^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.test(streamUrl) || /\.m3u8(\?|$)|\/hls\//i.test(streamUrl)) &&
+    typeof AudioContext !== 'undefined';
 
   const patchDanmakuSetting = (patch: Record<string, unknown>) => {
     void updateSettings({ danmaku: patch }).catch(() => {});
@@ -1993,6 +2159,36 @@ export function PlayerPage({
                           </div>
                         </div>
                       )}
+
+                      <div className="p-2 rounded-xl bg-white/[0.05] border border-white/10">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[11px] text-white/65">音量增强</span>
+                          <span className="text-[11px] font-mono" style={{ color: canBoostAudio ? 'var(--accent-text)' : 'rgba(248, 250, 252, 0.4)' }}>
+                            {canBoostAudio ? audioBoostLabel(audioBoost) : '当前流不支持'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {AUDIO_BOOST_OPTIONS.map((opt) => {
+                            const active = audioBoost === opt.value;
+                            return (
+                              <button
+                                key={String(opt.value)}
+                                type="button"
+                                disabled={!canBoostAudio}
+                                onClick={() => applyAudioBoost(opt.value)}
+                                className="py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                style={
+                                  active
+                                    ? { background: 'var(--accent)', color: '#FFFFFF' }
+                                    : { background: 'rgba(0, 0, 0, 0.28)', color: 'rgba(248, 250, 252, 0.78)' }
+                                }
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
 
                       <div className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white/[0.04]">
                         <span className="text-[12.5px] text-white/90">播完自动连播</span>
