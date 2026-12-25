@@ -1342,12 +1342,10 @@ html, body, #root {
   font-variant-numeric: tabular-nums;
 }
 
-/* Center Action OSD Feedback */
-@keyframes playerOsdPop {
-  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.88); }
-  20% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.96); }
+/* Center Action OSD Feedback (smooth enter once, update in place while active, unmount after exit) */
+@keyframes playerOsdEnter {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
 .player-osd {
@@ -1367,7 +1365,19 @@ html, body, #root {
   align-items: center;
   gap: 8px;
   pointer-events: none;
-  animation: playerOsdPop 900ms var(--ease-apple) forwards;
+  font-variant-numeric: tabular-nums;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.player-osd.is-visible {
+  opacity: 1;
+  animation: playerOsdEnter 140ms var(--ease-apple) forwards;
+}
+
+.player-osd.is-hiding {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.95);
+  transition: opacity 160ms var(--ease-apple), transform 160ms var(--ease-apple);
 }
 
 /* Right Overlay Drawer (System Theme Adaptive Strong Glass) & Dim Scrim */

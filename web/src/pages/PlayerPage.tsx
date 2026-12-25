@@ -147,7 +147,7 @@ export function PlayerPage({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
-  const [osd, setOsd] = useState<{ id: number; text: string } | null>(null);
+  const [osd, setOsd] = useState<{ text: string; visible: boolean } | null>(null);
   const [tempBoostActive, setTempBoostActive] = useState(false);
 
   // Danmaku state
@@ -173,7 +173,8 @@ export function PlayerPage({
   const idleTimerRef = useRef<number | null>(null);
   const pointerInControlsRef = useRef(false);
   const clickTimerRef = useRef<number | null>(null);
-  const osdSeqRef = useRef(0);
+  const osdTimerRef = useRef<number | null>(null);
+  const osdUnmountTimerRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
   const dragTimeRef = useRef(0);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -211,8 +212,30 @@ export function PlayerPage({
   playErrorRef.current = playError;
 
   const showOsd = useCallback((text: string) => {
-    const id = ++osdSeqRef.current;
-    setOsd({ id, text });
+    if (osdUnmountTimerRef.current !== null) {
+      window.clearTimeout(osdUnmountTimerRef.current);
+      osdUnmountTimerRef.current = null;
+    }
+    if (osdTimerRef.current !== null) {
+      window.clearTimeout(osdTimerRef.current);
+      osdTimerRef.current = null;
+    }
+    setOsd({ text, visible: true });
+    osdTimerRef.current = window.setTimeout(() => {
+      osdTimerRef.current = null;
+      setOsd((prev) => (prev ? { ...prev, visible: false } : null));
+      osdUnmountTimerRef.current = window.setTimeout(() => {
+        osdUnmountTimerRef.current = null;
+        setOsd(null);
+      }, 180);
+    }, 900);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+      if (osdUnmountTimerRef.current !== null) window.clearTimeout(osdUnmountTimerRef.current);
+    };
   }, []);
 
   // Auto-hide controls lock condition
@@ -1661,9 +1684,9 @@ export function PlayerPage({
             </div>
           )}
 
-          {/* Center Action OSD */}
+          {/* Center Action OSD (updates text in place while active; unmounts after fade-out) */}
           {osd && (
-            <div key={osd.id} className="player-osd" role="status" aria-live="polite">
+            <div className={`player-osd ${osd.visible ? 'is-visible' : 'is-hiding'}`} role="status" aria-live="polite">
               <span>{osd.text}</span>
             </div>
           )}
