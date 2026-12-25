@@ -12,3 +12,7 @@ data/
 # Tauri 2 构建产物
 src-tauri/target/
 src-tauri/gen/
+
+# 本地 AI 协作规则与 Skill（仅保留在本地）
+AGENTS.md
+.agents/
