@@ -50,6 +50,13 @@ export function PlayerPage({
   const [playError, setPlayError] = useState<string | null>(null);
   const [streamUrl, setStreamUrl] = useState<string>('');
   const [streamLabel, setStreamLabel] = useState<string>('');
+  const [netdiskStreams, setNetdiskStreams] = useState<{
+    originalUrl: string;
+    transcodeUrl?: string;
+  } | null>(null);
+  const [streamMode, setStreamMode] = useState<'original' | 'transcode'>('original');
+  const [speedText, setSpeedText] = useState<string>('');
+  const [resolveNonce, setResolveNonce] = useState(0);
 
   const [danmakuOn, setDanmakuOn] = useState(settings.danmaku.enabled);
   const [danmakuMeta, setDanmakuMeta] = useState<DanmakuMeta | null>(null);
@@ -61,6 +68,12 @@ export function PlayerPage({
   const allDanmakuRef = useRef<DanmakuItem[]>([]);
   const lockedAnimeRef = useRef<{ animeId?: string; source?: string }>({});
   const wasPlayingBeforeHideRef = useRef(false);
+  const autoFallbackUsedRef = useRef(false);
+  const switchResumeSecRef = useRef<number | null>(null);
+  const netdiskStreamsRef = useRef<{ originalUrl: string; transcodeUrl?: string } | null>(null);
+  const streamModeRef = useRef<'original' | 'transcode'>('original');
+  netdiskStreamsRef.current = netdiskStreams;
+  streamModeRef.current = streamMode;
 
   // Sync props when switching to a different video or episode via route
   useEffect(() => {
@@ -173,16 +186,26 @@ export function PlayerPage({
     setResolving(true);
     setPlayError(null);
     setStreamUrl('');
+    setSpeedText('');
+    setNetdiskStreams(null);
+    autoFallbackUsedRef.current = false;
+    switchResumeSecRef.current = null;
 
     const run = async () => {
       try {
         if (currentEp.url.startsWith('netdisk://')) {
           const res = await api.netdiskResolvePlay(currentEp.url);
           if (cancelled) return;
-          const chosen =
-            settings.netdisk.preferTranscodeEmbedded && res.transcodeUrl ? res.transcodeUrl : res.url;
-          setStreamUrl(chosen);
-          setStreamLabel(res.transcodeUrl && chosen === res.transcodeUrl ? '网盘转码流' : '网盘原画直连');
+          const streams = {
+            originalUrl: res.url,
+            transcodeUrl: res.transcodeUrl && res.transcodeUrl !== res.url ? res.transcodeUrl : undefined,
+          };
+          setNetdiskStreams(streams);
+          const preferTrans = Boolean(settings.netdisk.preferTranscodeEmbedded && streams.transcodeUrl);
+          const mode: 'original' | 'transcode' = preferTrans ? 'transcode' : 'original';
+          setStreamMode(mode);
+          setStreamUrl(mode === 'transcode' ? streams.transcodeUrl! : streams.originalUrl);
+          setStreamLabel(mode === 'transcode' ? '官方转码流' : '原画直连');
         } else {
           const parsed = await api.parseResolve(currentEp.url, detail.siteKey, currentLine?.name);
           if (cancelled) return;
@@ -204,7 +227,68 @@ export function PlayerPage({
     return () => {
       cancelled = true;
     };
-  }, [detail, currentLine, currentEp, settings.netdisk.preferTranscodeEmbedded]);
+  }, [detail, currentLine, currentEp, resolveNonce]);
+
+  // Poll local proxy /stats/{token} every second to display real-time download speed
+  useEffect(() => {
+    setSpeedText('');
+    const m = streamUrl.match(/^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]+)\//i);
+    if (!m) return;
+    const statsUrl = `${m[1]}/stats/${m[2]}`;
+    let active = true;
+    let prevBytes = 0;
+    let prevTime = performance.now();
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(statsUrl, { cache: 'no-store' });
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as { bytes?: number };
+        const now = performance.now();
+        const bytes = Number(data.bytes || 0);
+        const dt = Math.max(0.2, (now - prevTime) / 1000);
+        const delta = Math.max(0, bytes - prevBytes);
+        prevBytes = bytes;
+        prevTime = now;
+        const bps = delta / dt;
+        if (bps >= 1024 * 1024) {
+          setSpeedText(`${(bps / (1024 * 1024)).toFixed(1)} MB/s`);
+        } else if (bps >= 1024) {
+          setSpeedText(`${Math.round(bps / 1024)} KB/s`);
+        } else {
+          setSpeedText('0 KB/s');
+        }
+      } catch {
+        // ignore transient polling error
+      }
+    }, 1000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [streamUrl]);
+
+  const switchNetdiskMode = useCallback(
+    (nextMode: 'original' | 'transcode', reason?: string) => {
+      const streams = netdiskStreamsRef.current;
+      if (!streams) return;
+      const targetUrl = nextMode === 'transcode' ? streams.transcodeUrl : streams.originalUrl;
+      if (!targetUrl) return;
+      const curPos = artRef.current?.currentTime || 0;
+      if (curPos > 2) switchResumeSecRef.current = curPos;
+      setPlayError(null);
+      setStreamMode(nextMode);
+      setStreamUrl(targetUrl);
+      setStreamLabel(nextMode === 'transcode' ? '官方转码流' : '原画直连');
+      if (reason) {
+        showToast(`${reason}，已切换至${nextMode === 'transcode' ? '官方转码流' : '原画直连'}`);
+      } else {
+        showToast(`已切换至${nextMode === 'transcode' ? '官方转码流' : '原画直连'}`);
+      }
+    },
+    [showToast],
+  );
 
   // Apply loaded danmaku into ArtPlayer plugin
   const applyDanmakuToPlayer = useCallback(
@@ -297,6 +381,20 @@ export function PlayerPage({
             h.epIndex === epIdx,
         ) || null;
 
+    let mountedAlive = true;
+    let noFrameTimer: number | null = null;
+
+    const tryAutoFallback = (reason: string): boolean => {
+      if (!mountedAlive || autoFallbackUsedRef.current) return false;
+      const streams = netdiskStreamsRef.current;
+      if (!streams || !streams.transcodeUrl) return false;
+      const nextMode: 'original' | 'transcode' =
+        streamModeRef.current === 'original' ? 'transcode' : 'original';
+      autoFallbackUsedRef.current = true;
+      switchNetdiskMode(nextMode, reason);
+      return true;
+    };
+
     const isHls = /\.m3u8(\?|$)|\/hls\//i.test(streamUrl);
     const art = new Artplayer({
       container: containerRef.current,
@@ -319,6 +417,18 @@ export function PlayerPage({
           if (Hls.isSupported()) {
             if (hlsRef.current) hlsRef.current.destroy();
             const hls = new Hls({ maxBufferLength: 30, enableWorker: true });
+            let networkRetries = 0;
+            hls.on(Hls.Events.ERROR, (_ev, data) => {
+              if (!mountedAlive || !data.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 1) {
+                networkRetries += 1;
+                hls.startLoad();
+                return;
+              }
+              if (!tryAutoFallback('HLS 流加载失败')) {
+                setPlayError(`视频流加载失败（${data.details || '网络或格式异常'}），可尝试切换线路或外部播放`);
+              }
+            });
             hls.loadSource(url);
             hls.attachMedia(video);
             hlsRef.current = hls;
@@ -343,12 +453,40 @@ export function PlayerPage({
     artRef.current = art;
 
     art.on('ready', () => {
-      if (saved && saved.position > 5 && (!saved.duration || saved.position < saved.duration - 15)) {
+      const resumeAt = switchResumeSecRef.current;
+      if (resumeAt !== null && resumeAt > 2) {
+        switchResumeSecRef.current = null;
+        art.seek = resumeAt;
+      } else if (saved && saved.position > 5 && (!saved.duration || saved.position < saved.duration - 15)) {
         art.seek = saved.position;
-        showToast(`已恢复上次进度`);
+        showToast('已恢复上次进度');
       }
       if (allDanmakuRef.current.length > 0) {
         applyDanmakuToPlayer(allDanmakuRef.current);
+      }
+    });
+
+    // Detect audio-only / unsupported video codec (e.g. HEVC/Dolby Vision in WebView2) and auto-fallback to transcode
+    art.on('video:playing', () => {
+      if (!mountedAlive) return;
+      setPlayError(null);
+      if (noFrameTimer) window.clearTimeout(noFrameTimer);
+      if (streamModeRef.current === 'original' && netdiskStreamsRef.current?.transcodeUrl) {
+        noFrameTimer = window.setTimeout(() => {
+          if (!mountedAlive || artRef.current !== art) return;
+          if (art.video && art.video.readyState >= 2 && art.video.videoWidth === 0) {
+            tryAutoFallback('原画编码暂不支持内嵌解码');
+          }
+        }, 1200);
+      }
+    });
+
+    art.on('video:error', () => {
+      if (!mountedAlive || artRef.current !== art) return;
+      const code = art.video?.error?.code;
+      if (!code || code === 1) return;
+      if (!tryAutoFallback(streamModeRef.current === 'original' ? '原画播放失败' : '转码流播放失败')) {
+        setPlayError('视频加载失败，可能是原画编码暂不支持内嵌解码或链接已失效，可尝试外部播放或切换线路');
       }
     });
 
@@ -385,6 +523,8 @@ export function PlayerPage({
     });
 
     return () => {
+      mountedAlive = false;
+      if (noFrameTimer) window.clearTimeout(noFrameTimer);
       window.clearInterval(progressTimer);
       saveProgress();
       if (hlsRef.current) {
@@ -410,9 +550,10 @@ export function PlayerPage({
   };
 
   const handleExternalPlay = async () => {
-    if (!streamUrl || !detail || !currentEp) return;
+    const extUrl = netdiskStreams?.originalUrl || streamUrl;
+    if (!extUrl || !detail || !currentEp) return;
     try {
-      const msg = await api.playerOpen(streamUrl, `${detail.vod_name} - ${currentEp.name}`);
+      const msg = await api.playerOpen(extUrl, `${detail.vod_name} - ${currentEp.name}`);
       showToast(msg || '已拉起外部播放器');
     } catch (err) {
       showToast(`外部播放失败：${String(err)}`);
@@ -460,13 +601,26 @@ export function PlayerPage({
               <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/82 px-6 text-center">
                 <div className="text-[15px] font-medium text-red-400 mb-2">播放解析失败</div>
                 <p className="text-[12.5px] text-slate-400 max-w-md mb-5">{playError}</p>
-                <button
-                  type="button"
-                  onClick={() => selectEpisode(lineIdx, epIdx)}
-                  className="frosted-btn primary px-5 py-2 rounded-full text-[13px]"
-                >
-                  重试当前集
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setResolveNonce((n) => n + 1)}
+                    className="frosted-btn primary px-5 py-2 rounded-full text-[13px]"
+                  >
+                    重试当前集
+                  </button>
+                  {netdiskStreams?.transcodeUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        switchNetdiskMode(streamMode === 'original' ? 'transcode' : 'original')
+                      }
+                      className="frosted-btn px-4 py-2 rounded-full text-[13px] text-white"
+                    >
+                      切换至{streamMode === 'original' ? '官方转码流' : '原画直连'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -482,12 +636,34 @@ export function PlayerPage({
               >
                 <span>下一集</span>
               </button>
-              {streamLabel && (
+              {netdiskStreams?.transcodeUrl ? (
+                <button
+                  type="button"
+                  title="点击在原画直连与官方转码流之间切换"
+                  onClick={() =>
+                    switchNetdiskMode(streamMode === 'original' ? 'transcode' : 'original')
+                  }
+                  className="player-ctl-btn active"
+                >
+                  <span>{streamMode === 'original' ? '原画直连' : '官方转码流'}</span>
+                  <span className="text-[10.5px] opacity-75">切换</span>
+                </button>
+              ) : (
+                streamLabel && (
+                  <span
+                    className="px-2.5 py-1 rounded-full text-[11px] font-mono"
+                    style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
+                  >
+                    {streamLabel}
+                  </span>
+                )
+              )}
+              {speedText && (
                 <span
                   className="px-2.5 py-1 rounded-full text-[11px] font-mono"
                   style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
                 >
-                  {streamLabel}
+                  {speedText}
                 </span>
               )}
             </div>

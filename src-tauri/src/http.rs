@@ -51,7 +51,8 @@ impl HttpClient {
     pub fn new() -> Self {
         let client = Client::builder()
             .redirect(Policy::limited(10))
-            .pool_max_idle_per_host(16)
+            .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(32)
             .build()
             .expect("构建 HTTP 客户端失败");
         Self { client }

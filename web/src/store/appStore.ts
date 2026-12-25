@@ -79,7 +79,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     cacheDirName: 'TVBoxDesktop_Cache',
     maxCacheFiles: 10,
     cleanOnQuit: true,
-    preferTranscodeEmbedded: true,
+    preferTranscodeEmbedded: false,
   },
   danmaku: {
     enabled: true,

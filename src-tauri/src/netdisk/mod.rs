@@ -615,29 +615,43 @@ impl NetdiskManager {
         proxy: &LocalProxy,
         resolved: ProviderPlayResolved,
     ) -> Result<NetdiskPlayResult, String> {
+        let concurrency = match resolved.provider {
+            NetdiskProviderId::Baidu => 4,
+            _ => 6,
+        };
         let proxied_url = proxy
-            .register_stream(
+            .register_stream_with_options(
                 resolved.url,
                 resolved.headers.clone(),
                 Some(resolved.file_name.clone()),
                 None,
+                true,
+                concurrency,
             )
             .await?;
         let proxied_transcode = match resolved.transcode_url {
             Some(ref tu) if tu.starts_with("http://127.0.0.1:") => Some(tu.clone()),
             Some(tu) => {
-                if tu.to_ascii_lowercase().contains(".m3u8") {
-                    proxy.register_hls(tu, resolved.headers.clone(), None).await.ok()
-                } else {
+                let lower = tu.to_ascii_lowercase();
+                let clean_path = lower.split('?').next().unwrap_or("");
+                let looks_single_file = clean_path.ends_with(".mp4")
+                    || clean_path.ends_with(".mkv")
+                    || clean_path.ends_with(".webm")
+                    || clean_path.ends_with(".flv");
+                if looks_single_file {
                     proxy
-                        .register_stream(
+                        .register_stream_with_options(
                             tu,
                             resolved.headers.clone(),
                             Some(format!("transcode_{}", resolved.file_name)),
                             None,
+                            true,
+                            concurrency,
                         )
                         .await
                         .ok()
+                } else {
+                    proxy.register_hls(tu, resolved.headers.clone(), None).await.ok()
                 }
             }
             None => None,

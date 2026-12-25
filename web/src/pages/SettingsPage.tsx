@@ -167,7 +167,7 @@ export function SettingsPage() {
               cacheDirName: 'TVBoxDesktop_Cache',
               maxCacheFiles: 10,
               cleanOnQuit: true,
-              preferTranscodeEmbedded: true,
+              preferTranscodeEmbedded: false,
             },
           },
           '已恢复默认设置',
@@ -637,7 +637,7 @@ export function SettingsPage() {
                 <div>
                   <div className="text-[14px] font-medium">内嵌播放优先转码流</div>
                   <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    内嵌播放器遇到编码不兼容（如 HEVC/AC3）时优先使用网盘转码流
+                    默认优先播放多连接加速的原画直链并在解码失败时自动回退转码流；开启后改为优先尝试转码流
                   </div>
                 </div>
                 <button

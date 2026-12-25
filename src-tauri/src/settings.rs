@@ -75,7 +75,7 @@ pub struct NetdiskSettings {
     pub max_cache_files: u32,
     #[serde(default = "default_true")]
     pub clean_on_quit: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub prefer_transcode_embedded: bool,
 }
 
@@ -97,7 +97,7 @@ impl Default for NetdiskSettings {
             cache_dir_name: default_cache_dir_name(),
             max_cache_files: default_max_cache_files(),
             clean_on_quit: true,
-            prefer_transcode_embedded: true,
+            prefer_transcode_embedded: false,
         }
     }
 }
