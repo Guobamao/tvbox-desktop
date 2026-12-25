@@ -1,31 +1,103 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
 import { PosterImage } from '@/components/PosterImage';
 import { useAppStore } from '@/store/appStore';
-import type { PlayerInfo, VodDetail } from '@/types';
+import type { Line, PlayerInfo, Vod, VodDetail } from '@/types';
 import { buildEpisodeGroups } from '@/utils/media';
+
+const NETDISK_LINE_RE = /夸克|quark|uc|阿里|alipan|百度|baidu|天翼|115|网盘|原画|云盘/i;
+
+interface GroupedLine {
+  line: Line;
+  origIndex: number;
+  available: boolean;
+  usableCount: number;
+}
+
+interface LineGroupSection {
+  id: 'netdisk' | 'online';
+  label: string;
+  items: GroupedLine[];
+}
+
+function isNetdiskLine(line: Line): boolean {
+  if (line.episodes.some((ep) => Boolean(ep.provider))) return true;
+  return NETDISK_LINE_RE.test(line.name);
+}
+
+function groupLinesBySource(lines: Line[]): LineGroupSection[] {
+  const netdisk: GroupedLine[] = [];
+  const online: GroupedLine[] = [];
+
+  lines.forEach((line, origIndex) => {
+    const usableCount = line.episodes.filter((ep) => Boolean(ep.url && ep.url.trim())).length;
+    const entry: GroupedLine = {
+      line,
+      origIndex,
+      available: usableCount > 0,
+      usableCount,
+    };
+    if (isNetdiskLine(line)) netdisk.push(entry);
+    else online.push(entry);
+  });
+
+  const sections: LineGroupSection[] = [];
+  if (netdisk.length > 0) sections.push({ id: 'netdisk', label: '网盘原画', items: netdisk });
+  if (online.length > 0) sections.push({ id: 'online', label: '在线线路', items: online });
+  return sections;
+}
+
+function sanitizeText(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function DetailPage() {
   const { siteKey = '', vodId = '' } = useParams();
   const decodedSiteKey = decodeURIComponent(siteKey);
   const decodedVodId = decodeURIComponent(vodId);
   const navigate = useNavigate();
+  const location = useLocation();
+  const navState = location.state as { vod?: Vod; detail?: VodDetail } | null;
 
   const { library, refreshLibrary, showToast } = useAppStore();
 
-  const [detail, setDetail] = useState<VodDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialDetail =
+    navState?.detail &&
+    navState.detail.siteKey === decodedSiteKey &&
+    navState.detail.vod_id === decodedVodId
+      ? navState.detail
+      : null;
+
+  const [detail, setDetail] = useState<VodDetail | null>(initialDetail);
+  const [loading, setLoading] = useState(!initialDetail);
   const [error, setError] = useState<string | null>(null);
 
   const [lineIdx, setLineIdx] = useState(0);
+  const [selectedEpIdx, setSelectedEpIdx] = useState<number | null>(null);
   const [reversed, setReversed] = useState(false);
   const [groupIdx, setGroupIdx] = useState(0);
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+
+  const [favPending, setFavPending] = useState(false);
+  const [optimisticFav, setOptimisticFav] = useState<boolean | null>(null);
 
   const [players, setPlayers] = useState<PlayerInfo[]>([]);
   const [extMenuOpen, setExtMenuOpen] = useState(false);
+  const [extBusy, setExtBusy] = useState(false);
+  const [locateTick, setLocateTick] = useState(0);
   const extWrapRef = useRef<HTMLDivElement>(null);
   const activeEpBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Always start detail page from the top instead of inheriting the previous page's scrollTop
+  useLayoutEffect(() => {
+    const scroller = document.getElementById('app-scroll-container');
+    if (scroller) scroller.scrollTop = 0;
+  }, [decodedSiteKey, decodedVodId]);
 
   const historyItem = useMemo(() => {
     for (const group of library.history || []) {
@@ -37,20 +109,57 @@ export function DetailPage() {
     return null;
   }, [library.history, decodedSiteKey, decodedVodId]);
 
-  const isFavorited = useMemo(
+  const storeFavorited = useMemo(
     () =>
       library.favorites.some(
         (f) => f.siteKey === decodedSiteKey && f.vodId === decodedVodId,
       ),
     [library.favorites, decodedSiteKey, decodedVodId],
   );
+  const isFavorited = optimisticFav !== null ? optimisticFav : storeFavorited;
 
+  // Reset optimistic favorite once store syncs
   useEffect(() => {
+    setOptimisticFav(null);
+  }, [storeFavorited, decodedSiteKey, decodedVodId]);
+
+  // Fetch full detail and detect external players
+  useEffect(() => {
+    setSynopsisExpanded(false);
+    setSelectedEpIdx(null);
     if (!isTauriRuntime()) {
       setLoading(false);
       return;
     }
+
     let cancelled = false;
+    const preloaded =
+      navState?.detail &&
+      navState.detail.siteKey === decodedSiteKey &&
+      navState.detail.vod_id === decodedVodId
+        ? navState.detail
+        : null;
+
+    if (preloaded) {
+      setDetail(preloaded);
+      setLoading(false);
+      setError(null);
+      const initLine =
+        historyItem && historyItem.lineIndex < preloaded.lines.length ? historyItem.lineIndex : 0;
+      setLineIdx(initLine);
+      const eps = preloaded.lines[initLine]?.episodes || [];
+      setGroupIdx(historyItem && eps.length > 40 ? Math.floor(historyItem.epIndex / 40) : 0);
+      void api
+        .playerDetect()
+        .then((detected) => {
+          if (!cancelled) setPlayers(detected);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
     setLoading(true);
     setError(null);
     Promise.all([api.detailGet(decodedSiteKey, decodedVodId), api.playerDetect().catch(() => [])])
@@ -98,13 +207,13 @@ export function DetailPage() {
     };
   }, [extMenuOpen]);
 
-  // Scroll highlighted continue-watching episode into view
+  // Scroll highlighted continue-watching episode into view only when user clicks "locate"
   useEffect(() => {
-    if (!loading && activeEpBtnRef.current) {
-      activeEpBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [loading, lineIdx, groupIdx]);
+    if (locateTick === 0 || loading) return;
+    activeEpBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [locateTick, loading, lineIdx, groupIdx]);
 
+  const lineGroups = useMemo(() => groupLinesBySource(detail?.lines || []), [detail?.lines]);
   const currentLine = detail?.lines[lineIdx] || null;
   const groups = useMemo(
     () => buildEpisodeGroups(currentLine?.episodes || [], reversed, 40),
@@ -113,12 +222,72 @@ export function DetailPage() {
   const safeGroupIdx = Math.min(groupIdx, Math.max(0, groups.length - 1));
   const visibleEpisodes = groups[safeGroupIdx]?.items || [];
 
-  const targetEpIndex =
-    historyItem && historyItem.lineIndex === lineIdx ? historyItem.epIndex : 0;
-  const targetEp = currentLine?.episodes[targetEpIndex] || currentLine?.episodes[0];
+  const historyEpCompleted = useMemo(() => {
+    if (!historyItem || !Number.isFinite(historyItem.duration) || historyItem.duration <= 0) {
+      return false;
+    }
+    const pos = Math.max(0, Math.min(historyItem.position, historyItem.duration));
+    return pos / historyItem.duration >= 0.95 || historyItem.duration - pos <= 60;
+  }, [historyItem]);
+
+  const activeEpIndex = useMemo(() => {
+    if (selectedEpIdx !== null) return selectedEpIdx;
+    if (historyItem && historyItem.lineIndex === lineIdx) return historyItem.epIndex;
+    return -1;
+  }, [selectedEpIdx, historyItem, lineIdx]);
+
+  const firstUsableEpIndex = useMemo(() => {
+    if (!currentLine) return -1;
+    return currentLine.episodes.findIndex((ep) => Boolean(ep.url && ep.url.trim()));
+  }, [currentLine]);
+
+  const primaryPlayTarget = useMemo(() => {
+    if (!currentLine || firstUsableEpIndex < 0) return null;
+    if (historyItem && historyItem.lineIndex === lineIdx) {
+      const savedEp = currentLine.episodes[historyItem.epIndex];
+      if (savedEp && savedEp.url && savedEp.url.trim()) {
+        if (historyEpCompleted) {
+          const nextEp = currentLine.episodes[historyItem.epIndex + 1];
+          if (nextEp && nextEp.url && nextEp.url.trim()) {
+            return { epIndex: historyItem.epIndex + 1, ep: nextEp, label: `播放下一集 · ${nextEp.name}` };
+          }
+        }
+        return {
+          epIndex: historyItem.epIndex,
+          ep: savedEp,
+          label: `继续播放 · ${savedEp.name}`,
+        };
+      }
+    }
+    const firstEp = currentLine.episodes[firstUsableEpIndex];
+    return {
+      epIndex: firstUsableEpIndex,
+      ep: firstEp,
+      label: currentLine.episodes.length > 1 ? `立即播放 · ${firstEp.name}` : '立即播放',
+    };
+  }, [currentLine, firstUsableEpIndex, historyItem, lineIdx, historyEpCompleted]);
+
+  const handleSelectLine = (nextIdx: number) => {
+    if (!detail || nextIdx === lineIdx) return;
+    const nextLine = detail.lines[nextIdx];
+    setLineIdx(nextIdx);
+    setSelectedEpIdx(null);
+    if (historyItem && historyItem.lineIndex === nextIdx && nextLine.episodes.length > 40) {
+      setGroupIdx(Math.floor(historyItem.epIndex / 40));
+    } else {
+      setGroupIdx(0);
+    }
+    showToast(`已切换至线路：${nextLine.name}`);
+  };
 
   const handlePlay = (lIdx: number, eIdx: number) => {
     if (!detail) return;
+    const ep = detail.lines[lIdx]?.episodes[eIdx];
+    if (!ep || !ep.url || !ep.url.trim()) {
+      showToast('该集暂无可用播放地址');
+      return;
+    }
+    setSelectedEpIdx(eIdx);
     navigate(
       `/player/${encodeURIComponent(detail.siteKey)}/${encodeURIComponent(detail.vod_id)}?line=${lIdx}&ep=${eIdx}`,
       { state: { detail } },
@@ -126,7 +295,10 @@ export function DetailPage() {
   };
 
   const handleToggleFavorite = async () => {
-    if (!detail) return;
+    if (!detail || favPending) return;
+    const nextState = !isFavorited;
+    setOptimisticFav(nextState);
+    setFavPending(true);
     try {
       const res = await api.favoriteToggle({
         siteKey: detail.siteKey,
@@ -140,37 +312,57 @@ export function DetailPage() {
       await refreshLibrary();
       showToast(res.favorited ? `已收藏「${detail.vod_name}」` : '已取消收藏');
     } catch (err) {
+      setOptimisticFav(null);
       showToast(`收藏操作失败：${String(err)}`);
+    } finally {
+      setFavPending(false);
     }
   };
 
   const handleExternalPlay = async () => {
-    if (!detail || !targetEp) return;
+    if (!detail || !primaryPlayTarget || extBusy) return;
     setExtMenuOpen(false);
+    setExtBusy(true);
     try {
       showToast('正在解析播放地址...');
-      const parsed = await api.parseResolve(targetEp.url, detail.siteKey, currentLine?.name);
+      const parsed = await api.parseResolve(
+        primaryPlayTarget.ep.url,
+        detail.siteKey,
+        currentLine?.name,
+      );
       if (!parsed.ok || !parsed.url) {
         showToast(parsed.message || '地址解析失败');
         return;
       }
-      const msg = await api.playerOpen(parsed.url, `${detail.vod_name} - ${targetEp.name}`);
+      const msg = await api.playerOpen(
+        parsed.url,
+        `${detail.vod_name} - ${primaryPlayTarget.ep.name}`,
+      );
       showToast(msg || '已拉起外部播放器');
     } catch (err) {
       showToast(`外部播放失败：${String(err)}`);
+    } finally {
+      setExtBusy(false);
     }
   };
 
   const handleCopyUrl = async () => {
-    if (!detail || !targetEp) return;
+    if (!detail || !primaryPlayTarget || extBusy) return;
     setExtMenuOpen(false);
+    setExtBusy(true);
     try {
-      const parsed = await api.parseResolve(targetEp.url, detail.siteKey, currentLine?.name);
-      const url = parsed.ok && parsed.url ? parsed.url : targetEp.url;
+      const parsed = await api.parseResolve(
+        primaryPlayTarget.ep.url,
+        detail.siteKey,
+        currentLine?.name,
+      );
+      const url = parsed.ok && parsed.url ? parsed.url : primaryPlayTarget.ep.url;
       await navigator.clipboard.writeText(url);
       showToast('已复制播放直链');
     } catch (err) {
       showToast(`复制失败：${String(err)}`);
+    } finally {
+      setExtBusy(false);
     }
   };
 
@@ -178,24 +370,31 @@ export function DetailPage() {
     if (!detail || !historyItem) return;
     const targetLine = historyItem.lineIndex < detail.lines.length ? historyItem.lineIndex : 0;
     setLineIdx(targetLine);
+    setSelectedEpIdx(null);
     const eps = detail.lines[targetLine]?.episodes || [];
     const nextGroups = buildEpisodeGroups(eps, reversed, 40);
     const foundGroup = nextGroups.findIndex((g) =>
       g.items.some((item) => item.origIndex === historyItem.epIndex),
     );
     if (foundGroup >= 0) setGroupIdx(foundGroup);
+    setLocateTick((n) => n + 1);
     showToast(`已定位至：${historyItem.epName}`);
   };
 
   if (loading) {
     return (
-      <main className="relative z-10 max-w-[1360px] mx-auto px-6 sm:px-10 pt-24 pb-24">
-        <div className="flex gap-8 animate-pulse">
-          <div className="w-[210px] aspect-[2/3] rounded-[16px]" style={{ background: 'var(--bg-card)' }} />
-          <div className="flex-1 space-y-4 pt-6">
-            <div className="h-10 w-64 rounded-xl" style={{ background: 'var(--bg-card)' }} />
-            <div className="h-4 w-96 rounded-lg" style={{ background: 'var(--bg-card)' }} />
-            <div className="h-16 w-full max-w-xl rounded-xl" style={{ background: 'var(--bg-card)' }} />
+      <main className="relative z-10 max-w-[1280px] mx-auto px-8 lg:px-12 pt-28 pb-24">
+        <div className="flex flex-col md:flex-row gap-10 animate-pulse">
+          <div className="w-[220px] aspect-[2/3] rounded-[16px] shrink-0" style={{ background: 'var(--bg-card)' }} />
+          <div className="flex-1 space-y-4 pt-4">
+            <div className="h-11 w-72 rounded-xl" style={{ background: 'var(--bg-card)' }} />
+            <div className="h-4 w-80 rounded-lg" style={{ background: 'var(--bg-card)' }} />
+            <div className="h-20 w-full max-w-[640px] rounded-xl" style={{ background: 'var(--bg-card)' }} />
+            <div className="flex gap-3 pt-2">
+              <div className="h-11 w-44 rounded-full" style={{ background: 'var(--bg-card)' }} />
+              <div className="h-11 w-28 rounded-full" style={{ background: 'var(--bg-card)' }} />
+              <div className="h-11 w-32 rounded-full" style={{ background: 'var(--bg-card)' }} />
+            </div>
           </div>
         </div>
       </main>
@@ -205,136 +404,212 @@ export function DetailPage() {
   if (error || !detail) {
     return (
       <main className="relative z-10 min-h-full flex flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="text-[16px] font-medium mb-2">加载影片详情失败</div>
-        <p className="text-[13px] mb-5 max-w-md" style={{ color: 'var(--text-secondary)' }}>
+        <div className="text-[17px] font-semibold mb-2">加载影片详情失败</div>
+        <p className="text-[13.5px] mb-6 max-w-md" style={{ color: 'var(--text-secondary)' }}>
           {error || '未找到对应影片信息'}
         </p>
-        <button type="button" onClick={() => navigate(-1)} className="frosted-btn primary px-5 py-2 rounded-full text-[13px]">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          className="detail-action-btn primary"
+        >
           返回上一页
         </button>
       </main>
     );
   }
 
-  const tags = [detail.vod_year, detail.type_name, detail.vod_area, detail.vod_remarks].filter(Boolean);
+  const scoreText =
+    detail.vod_score && detail.vod_score !== '0' && detail.vod_score !== '0.0'
+      ? detail.vod_score
+      : '';
+  const metaParts = [detail.vod_year, detail.vod_area, detail.type_name, detail.vod_remarks].filter(Boolean);
+  const synopsis = sanitizeText(detail.vod_content);
+  const canToggleSynopsis = synopsis.length > 110;
+  const totalLinesCount = detail.lines.length;
+  const hasMultipleLineGroups = lineGroups.length > 1;
 
   return (
     <main className="relative z-10 w-full pb-28">
-      {/* Atmospheric Blurred Backdrop */}
-      <div className="absolute top-0 left-0 right-0 h-[500px] overflow-hidden pointer-events-none z-0">
-        <div className="w-full h-full scale-110 blur-[32px] opacity-65">
-          <PosterImage src={detail.vod_pic} alt={detail.vod_name} className="w-full h-full object-cover" />
-        </div>
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              'linear-gradient(180deg, var(--hero-fade-top) 0%, var(--hero-fade-mid) 52%, var(--hero-fade-bot) 100%)',
-          }}
+      {/* Full-Width Atmospheric Backdrop with Subtle Detail-Preserving Blur */}
+      <div className="detail-backdrop">
+        <PosterImage
+          src={detail.vod_pic}
+          alt={detail.vod_name}
+          hideFallbackText
+          loading="eager"
+          className="detail-backdrop-img"
         />
+        <div className="detail-backdrop-scrim" />
       </div>
 
-      <div className="relative z-10 max-w-[1360px] mx-auto px-6 sm:px-10 pt-24">
-        <section className="flex flex-col md:flex-row items-start md:items-end gap-8 lg:gap-10 pb-10">
-          <div className="w-[180px] sm:w-[224px] aspect-[2/3] rounded-[16px] overflow-hidden border border-white/15 shadow-2xl shrink-0 bg-[#141821]">
-            <PosterImage src={detail.vod_pic} alt={detail.vod_name} />
+      {/* Main Content Container */}
+      <div className="relative z-10 max-w-[1280px] mx-auto px-8 lg:px-12 pt-28">
+        {/* Hero Stage: Crisp Foreground 2:3 Poster + Editorial Info */}
+        <section className="flex flex-col md:flex-row items-start gap-9 lg:gap-11 pb-12">
+          <div className="detail-poster">
+            <PosterImage
+              src={detail.vod_pic}
+              alt={detail.vod_name}
+              loading="eager"
+              className="w-full h-full object-cover"
+            />
           </div>
 
-          <div className="flex-1 min-w-0 pb-1">
-            <h1 className="text-3xl sm:text-[42px] font-bold tracking-tight leading-[1.14] mb-3.5">
+          <div className="flex-1 min-w-0 pt-1">
+            {/* Title */}
+            <h1 className="text-[34px] sm:text-[42px] lg:text-[46px] font-bold tracking-tight leading-[1.1] mb-4">
               {detail.vod_name}
             </h1>
 
-            <div className="flex flex-wrap items-center gap-2 mb-4">
-              {tags.map((t, idx) => (
-                <span
-                  key={`${t}-${idx}`}
-                  className="px-2.5 py-0.5 rounded-full text-[12px] font-medium"
-                  style={
-                    idx === tags.length - 1
-                      ? { background: 'var(--accent-soft)', color: 'var(--accent-text)', border: '1px solid var(--accent-border)' }
-                      : { background: 'var(--chip-bg)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }
-                  }
-                >
-                  {t}
-                </span>
-              ))}
-              {detail.vod_score && detail.vod_score !== '0' && (
-                <span className="inline-flex items-center gap-1 ml-1 text-[14px] font-semibold text-amber-400">
-                  ★ {detail.vod_score}
+            {/* Compact Meta Row: Prominent Score Number + Tight Metadata */}
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 mb-5 text-[13.5px]">
+              {scoreText && (
+                <span className="inline-flex items-baseline gap-1 mr-1">
+                  <span className="text-amber-400 text-[13px]">★</span>
+                  <span className="text-[20px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                    {scoreText}
+                  </span>
                 </span>
               )}
-              <span className="text-[12px] ml-1" style={{ color: 'var(--text-muted)' }}>
-                来源：{detail.siteName}
-              </span>
+
+              {metaParts.map((part, idx) => (
+                <span
+                  key={`${part}-${idx}`}
+                  className="inline-flex items-center gap-3 font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {(idx > 0 || scoreText) && <span className="opacity-35">·</span>}
+                  <span>{part}</span>
+                </span>
+              ))}
+
+              {detail.siteName && (
+                <span className="inline-flex items-center gap-3 text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {(metaParts.length > 0 || scoreText) && <span className="opacity-35">·</span>}
+                  <span>{detail.siteName}</span>
+                </span>
+              )}
             </div>
 
-            {detail.vod_content && (
-              <p className="line-clamp-3 max-w-2xl text-[14px] leading-[1.68] mb-3" style={{ color: 'var(--text-secondary)' }}>
-                {detail.vod_content.replace(/<[^>]+>/g, '').trim()}
-              </p>
-            )}
-
-            {(detail.vod_director || detail.vod_actor) && (
-              <div className="text-[12.5px] mb-7 truncate max-w-2xl" style={{ color: 'var(--text-muted)' }}>
-                {[
-                  detail.vod_director ? `导演：${detail.vod_director}` : '',
-                  detail.vod_actor ? `主演：${detail.vod_actor}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+            {/* Synopsis with Expand / Collapse */}
+            {synopsis && (
+              <div className="max-w-[660px] mb-4">
+                <p
+                  className={`text-[14.5px] leading-[1.75] ${synopsisExpanded ? '' : 'line-clamp-3'}`}
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {synopsis}
+                </p>
+                {canToggleSynopsis && (
+                  <button
+                    type="button"
+                    onClick={() => setSynopsisExpanded((v) => !v)}
+                    className="mt-1.5 text-[13px] font-medium hover:opacity-80 transition-opacity cursor-pointer"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    {synopsisExpanded ? '收起简介' : '展开全部'}
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3">
+            {/* Cast & Director */}
+            {(detail.vod_director || detail.vod_actor) && (
+              <div
+                className="text-[12.5px] leading-relaxed max-w-[660px] truncate mb-7"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {[
+                  detail.vod_director ? `导演 ${detail.vod_director}` : '',
+                  detail.vod_actor ? `主演 ${detail.vod_actor}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('  ·  ')}
+              </div>
+            )}
+
+            {/* Unified Action Buttons */}
+            <div className={`flex flex-wrap items-center gap-3 ${detail.vod_director || detail.vod_actor ? '' : 'mt-7'}`}>
               <button
                 type="button"
-                disabled={!targetEp}
-                onClick={() => handlePlay(lineIdx, targetEpIndex)}
-                className="frosted-btn primary inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-[14px] font-medium"
+                disabled={!primaryPlayTarget}
+                onClick={() => primaryPlayTarget && handlePlay(lineIdx, primaryPlayTarget.epIndex)}
+                className="detail-action-btn primary"
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M6 4l15 8-15 8V4z" />
                 </svg>
-                <span>
-                  {historyItem ? `继续播放 ${historyItem.epName}` : targetEp ? `立即播放 ${targetEp.name}` : '暂无可播剧集'}
+                <span className="max-w-[240px] truncate">
+                  {primaryPlayTarget ? primaryPlayTarget.label : '暂无可播剧集'}
                 </span>
               </button>
 
               <button
                 type="button"
+                disabled={favPending}
                 onClick={() => void handleToggleFavorite()}
-                className="frosted-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-[14px] font-medium"
-                style={
-                  isFavorited
-                    ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent-text)' }
-                    : undefined
-                }
+                aria-pressed={isFavorited}
+                className={`detail-action-btn secondary ${isFavorited ? 'favorited' : ''}`}
               >
-                <span>{isFavorited ? '★ 已收藏' : '☆ 收藏'}</span>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill={isFavorited ? 'currentColor' : 'none'}
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                </svg>
+                <span>{isFavorited ? '已收藏' : '收藏'}</span>
               </button>
 
               <div className="relative" ref={extWrapRef}>
                 <button
                   type="button"
-                  disabled={!targetEp}
+                  disabled={!primaryPlayTarget || extBusy}
                   onClick={() => setExtMenuOpen((v) => !v)}
-                  className="frosted-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-[13.5px] font-medium"
+                  className="detail-action-btn secondary"
                 >
-                  <span>外部播放</span>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                    <polyline points="15 3 21 3 21 9" />
+                    <line x1="10" y1="14" x2="21" y2="3" />
+                  </svg>
+                  <span>{extBusy ? '解析中...' : '外部播放'}</span>
                 </button>
+
                 {extMenuOpen && (
-                  <div className="absolute left-0 top-12 w-52 rounded-2xl glass-strong p-2 z-40">
-                    <button
-                      type="button"
-                      onClick={() => void handleExternalPlay()}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
-                    >
-                      <span>{players[0]?.name || '默认外部播放器'}</span>
-                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        拉起
-                      </span>
-                    </button>
+                  <div className="absolute left-0 top-13 w-56 rounded-2xl glass-strong p-2 z-40">
+                    {players.length > 0 ? (
+                      players.map((p) => (
+                        <button
+                          key={p.path || p.name}
+                          type="button"
+                          onClick={() => void handleExternalPlay()}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
+                        >
+                          <span className="truncate">{p.name}</span>
+                          <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                            拉起
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleExternalPlay()}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
+                      >
+                        <span>默认外部播放器</span>
+                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          拉起
+                        </span>
+                      </button>
+                    )}
                     <div className="my-1 h-[1px]" style={{ background: 'var(--border-subtle)' }} />
                     <button
                       type="button"
@@ -351,11 +626,11 @@ export function DetailPage() {
           </div>
         </section>
 
-        {/* Netdisk notices if any */}
+        {/* Netdisk Login Reminder */}
         {detail.netdiskNotices && detail.netdiskNotices.length > 0 && (
           <div
-            className="mb-5 px-4 py-3 rounded-2xl text-[13px] flex flex-wrap items-center justify-between gap-3"
-            style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.28)', color: '#FBBF24' }}
+            className="mb-8 px-4 py-3 rounded-2xl text-[13px] flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'rgba(245, 158, 11, 0.10)', border: '1px solid rgba(245, 158, 11, 0.24)', color: '#F59E0B' }}
           >
             <span>{detail.netdiskNotices[0]}</span>
             <button
@@ -368,83 +643,155 @@ export function DetailPage() {
           </div>
         )}
 
-        {/* Lines & Episodes Panel */}
-        <section className="glass-surface rounded-[16px] p-6 sm:p-7">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-            <div className="flex flex-wrap items-center gap-2">
-              {detail.lines.map((line, i) => (
-                <button
-                  key={`${line.name}-${i}`}
-                  type="button"
-                  onClick={() => {
-                    setLineIdx(i);
-                    setGroupIdx(0);
-                  }}
-                  className={`filter-pill px-4 py-1.5 rounded-full text-[13px] font-medium ${i === lineIdx ? 'active' : ''}`}
-                >
-                  {line.name} ({line.episodes.length})
-                </button>
+        {/* Section 1: Play Lines (Open Grouped Layout, No Giant Card) */}
+        {totalLinesCount > 0 && (
+          <section className="pt-8 pb-8" style={{ borderTop: '1px solid var(--divider)' }}>
+            <div className="flex items-baseline justify-between gap-4 mb-4">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="text-[18px] font-semibold tracking-tight">播放线路</h2>
+                <span className="text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
+                  共 {totalLinesCount} 条 · 当前：{currentLine?.name || '未选择'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {lineGroups.map((group) => (
+                <div key={group.id}>
+                  {hasMultipleLineGroups && (
+                    <div
+                      className="text-[12px] font-medium mb-2.5 tracking-wide"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {group.label}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {group.items.map(({ line, origIndex, available, usableCount }) => {
+                      const isActive = origIndex === lineIdx;
+                      return (
+                        <button
+                          key={`${line.name}-${origIndex}`}
+                          type="button"
+                          onClick={() => handleSelectLine(origIndex)}
+                          className={`detail-line-card ${isActive ? 'active' : ''} ${!available ? 'empty' : ''}`}
+                        >
+                          <span
+                            className="w-[7px] h-[7px] rounded-full shrink-0"
+                            style={{
+                              background: !available
+                                ? 'var(--text-muted)'
+                                : isActive
+                                  ? 'var(--accent)'
+                                  : '#22C55E',
+                            }}
+                          />
+                          <span>{line.name}</span>
+                          <span
+                            className="text-[11.5px] font-normal"
+                            style={{ color: isActive ? 'var(--accent-text)' : 'var(--text-muted)' }}
+                          >
+                            {available ? `${usableCount} 集` : '不可用'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setReversed((r) => !r);
-                setGroupIdx(0);
-              }}
-              className="frosted-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium"
-            >
-              <span>{reversed ? '倒序' : '正序'}</span>
-            </button>
-          </div>
+          </section>
+        )}
 
-          {(groups.length > 1 || historyItem) && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 pb-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {groups.length > 1 &&
-                  groups.map((g, i) => (
-                    <button
-                      key={g.label}
-                      type="button"
-                      onClick={() => setGroupIdx(i)}
-                      className="px-3.5 py-1 rounded-full text-[12.5px] font-medium transition-all cursor-pointer"
-                      style={
-                        i === safeGroupIdx
-                          ? { background: 'var(--accent-soft)', color: 'var(--accent-text)', border: '1px solid var(--accent-border)' }
-                          : { color: 'var(--text-secondary)' }
-                      }
-                    >
-                      {g.label}
-                    </button>
-                  ))}
-              </div>
+        {/* Section 2: Episodes (Open Grid Layout, Multi-State) */}
+        <section className="pt-8" style={{ borderTop: '1px solid var(--divider)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="text-[18px] font-semibold tracking-tight">选集</h2>
+              {currentLine && (
+                <span className="text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {currentLine.episodes.length} 集
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
               {historyItem && (
                 <button
                   type="button"
                   onClick={handleLocateContinue}
-                  className="text-[12px] font-medium px-3 py-1 rounded-full hover:bg-white/10 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full text-[12.5px] font-medium hover:bg-white/10 transition-colors cursor-pointer"
                   style={{ color: 'var(--accent-text)' }}
                 >
-                  定位续播 ({historyItem.epName})
+                  定位续播 · {historyItem.epName}
                 </button>
               )}
+              {currentLine && currentLine.episodes.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReversed((r) => !r);
+                    setGroupIdx(0);
+                  }}
+                  className="frosted-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium"
+                >
+                  <span>{reversed ? '倒序' : '正序'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Episode Range Groups (for > 40 episodes) */}
+          {groups.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 mb-5">
+              {groups.map((g, i) => (
+                <button
+                  key={g.label}
+                  type="button"
+                  onClick={() => setGroupIdx(i)}
+                  className={`filter-pill px-3.5 py-1 rounded-full text-[12.5px] font-medium ${
+                    i === safeGroupIdx ? 'active' : ''
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
             </div>
           )}
 
           {visibleEpisodes.length > 0 ? (
-            <div className="episode-grid mt-4">
+            <div className="detail-ep-grid">
               {visibleEpisodes.map(({ ep, origIndex }) => {
-                const isCur = historyItem?.lineIndex === lineIdx && historyItem?.epIndex === origIndex;
+                const isUnavailable = !ep.url || !ep.url.trim();
+                const isCurrent = origIndex === activeEpIndex && !isUnavailable;
+                const isSameHistoryLine = historyItem?.lineIndex === lineIdx;
+                const isWatched =
+                  !isCurrent &&
+                  !isUnavailable &&
+                  isSameHistoryLine &&
+                  historyItem !== null &&
+                  (origIndex < historyItem.epIndex ||
+                    (origIndex === historyItem.epIndex && historyEpCompleted));
+
+                const stateClass = isUnavailable
+                  ? 'unavailable'
+                  : isCurrent
+                    ? 'current'
+                    : isWatched
+                      ? 'watched'
+                      : '';
+
                 return (
                   <button
                     key={`${ep.url}-${origIndex}`}
-                    ref={isCur ? activeEpBtnRef : undefined}
+                    ref={isCurrent ? activeEpBtnRef : undefined}
                     type="button"
+                    disabled={isUnavailable}
                     onClick={() => handlePlay(lineIdx, origIndex)}
-                    title={ep.name}
-                    className={`ep-btn ${isCur ? 'current' : ''}`}
+                    title={isUnavailable ? `${ep.name}（暂无可用地址）` : ep.name}
+                    className={`detail-ep-btn ${stateClass}`}
                   >
-                    {isCur && (
+                    {isCurrent && (
                       <span className="eq-bars">
                         <span />
                         <span />
@@ -452,7 +799,22 @@ export function DetailPage() {
                       </span>
                     )}
                     <span className="truncate">{ep.name}</span>
-                    {isCur && (
+                    {isWatched && (
+                      <svg
+                        width="11"
+                        height="11"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="shrink-0 opacity-60"
+                      >
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                    {isCurrent && (
                       <span
                         className="absolute left-0 right-0 bottom-0 h-[2.5px]"
                         style={{ background: 'var(--accent)' }}
@@ -463,7 +825,7 @@ export function DetailPage() {
               })}
             </div>
           ) : (
-            <div className="py-12 text-center text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
+            <div className="py-14 text-center text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
               当前线路暂无可播剧集
             </div>
           )}
