@@ -1,7 +1,7 @@
 {
   "name": "tvbox-desktop",
-  "version": "1.0.7",
-  "description": "TVBox Desktop - 极简的 Windows 桌面影视聚合客户端",
+  "version": "2.0.0",
+  "description": "TVBox Desktop - 现代影院级 Windows 桌面影视聚合客户端",
   "license": "MIT",
   "private": true,
   "scripts": {

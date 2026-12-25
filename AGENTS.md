@@ -1,8 +1,6 @@
 # TVBox Desktop 开发守则（Rust + Tauri 2）
 
-适用于人工开发与 AI 协作。当前主线为 **Rust + Tauri 2（`src-tauri/`）+ React 19 / Tailwind CSS v4（`web/`）**。修改代码前先读相关上下文，遵循「最小完整改动」原则，不加未要求的抽象或兜底开关。
-
-> 仓库内保留的 `src/`（Electron 1.x 旧版代码）仅作迁移参考，除非明确要求维护 1.x，否则勿修改或将其样式/逻辑混入 `web/` 与 `src-tauri/`。
+适用于人工开发与 AI 协作。当前架构为 **Rust + Tauri 2（`src-tauri/`）+ React 19 / Tailwind CSS v4（`web/`）**。修改代码前先读相关上下文，遵循「最小完整改动」原则，不加未要求的抽象或兜底开关。
 
 ## 1. 架构与安全红线
 

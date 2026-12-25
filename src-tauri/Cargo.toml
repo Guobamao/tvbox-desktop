@@ -1,7 +1,7 @@
 [package]
 name = "tvbox-desktop"
-version = "2.0.0-alpha.0"
-description = "TVBox Desktop (Rust + Tauri 2)"
+version = "2.0.0"
+description = "TVBox Desktop - 现代影院级 Windows 桌面影视聚合客户端"
 edition = "2021"
 
 [lib]
