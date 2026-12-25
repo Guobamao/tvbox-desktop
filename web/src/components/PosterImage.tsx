@@ -5,6 +5,11 @@ interface PosterImageProps {
   src?: string;
   alt: string;
   className?: string;
+  style?: React.CSSProperties;
+  loading?: 'lazy' | 'eager';
+  hideFallbackText?: boolean;
+  onImageLoad?: (info: { width: number; height: number }) => void;
+  onImageError?: () => void;
 }
 
 const FALLBACK_GRADIENTS = [
@@ -21,7 +26,16 @@ function pickGradient(seed: string): string {
   return FALLBACK_GRADIENTS[Math.abs(hash) % FALLBACK_GRADIENTS.length];
 }
 
-export function PosterImage({ src, alt, className = 'w-full h-full object-cover' }: PosterImageProps) {
+export function PosterImage({
+  src,
+  alt,
+  className = 'w-full h-full object-cover',
+  style,
+  loading = 'lazy',
+  hideFallbackText = false,
+  onImageLoad,
+  onImageError,
+}: PosterImageProps) {
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [failed, setFailed] = useState(false);
 
@@ -30,6 +44,7 @@ export function PosterImage({ src, alt, className = 'w-full h-full object-cover'
     setFailed(false);
     if (!src) {
       setResolvedUrl('');
+      onImageError?.();
       return;
     }
     void api.proxyImageUrl(src).then((url) => {
@@ -38,7 +53,7 @@ export function PosterImage({ src, alt, className = 'w-full h-full object-cover'
     return () => {
       active = false;
     };
-  }, [src]);
+  }, [src, onImageError]);
 
   if (!resolvedUrl || failed) {
     return (
@@ -46,7 +61,9 @@ export function PosterImage({ src, alt, className = 'w-full h-full object-cover'
         className="w-full h-full flex flex-col items-center justify-center p-4 text-center"
         style={{ background: pickGradient(alt) }}
       >
-        <div className="text-[14px] font-semibold text-white/90 line-clamp-2 leading-snug">{alt}</div>
+        {!hideFallbackText && (
+          <div className="text-[14px] font-semibold text-white/90 line-clamp-2 leading-snug">{alt}</div>
+        )}
       </div>
     );
   }
@@ -55,10 +72,20 @@ export function PosterImage({ src, alt, className = 'w-full h-full object-cover'
     <img
       src={resolvedUrl}
       alt={alt}
-      loading="lazy"
+      loading={loading}
       decoding="async"
       className={className}
-      onError={() => setFailed(true)}
+      style={style}
+      onLoad={(e) => {
+        const img = e.currentTarget;
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          onImageLoad?.({ width: img.naturalWidth, height: img.naturalHeight });
+        }
+      }}
+      onError={() => {
+        setFailed(true);
+        onImageError?.();
+      }}
     />
   );
 }

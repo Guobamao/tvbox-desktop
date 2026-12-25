@@ -18,9 +18,11 @@ export function TopNav() {
   const pinned = useAppStore((s) => s.pinned);
   const togglePin = useAppStore((s) => s.togglePin);
   const playerHeader = useAppStore((s) => s.playerHeader);
+  const sourcesCount = useAppStore((s) => s.sources.length);
   const [scrolled, setScrolled] = useState(false);
 
   const isHome = location.pathname === '/';
+  const isHomeWithHero = isHome && sourcesCount > 0;
   const isDetail = location.pathname.startsWith('/detail');
   const isPlayer = location.pathname.startsWith('/player');
   const isSearch = location.pathname.startsWith('/search');
@@ -52,6 +54,7 @@ export function TopNav() {
   const navClass = [
     'top-nav flex items-center justify-between px-5',
     isPlayer ? 'player-top' : !isHome && !isDetail ? 'solid-top' : '',
+    isHomeWithHero ? 'home-hero-top' : '',
     !isPlayer && scrolled ? 'scrolled' : '',
   ]
     .filter(Boolean)

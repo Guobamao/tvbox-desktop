@@ -45,8 +45,9 @@ function AppShell() {
 
   const parsedPlayer = parsePlayerPath(location.pathname, location.search);
   const isPlayerVisible = parsedPlayer !== null;
+  const isHome = location.pathname === '/';
   const isImmersive =
-    location.pathname === '/' || location.pathname.startsWith('/detail');
+    isHome || location.pathname.startsWith('/detail');
 
   useEffect(() => {
     if (ROOT_PATHS.has(location.pathname)) {
@@ -111,7 +112,7 @@ function AppShell() {
         <TopNav />
         <div
           id="app-scroll-container"
-          className={`app-scroll-main ${isImmersive ? 'immersive' : ''} ${isPlayerVisible ? 'no-scroll' : ''}`}
+          className={`app-scroll-main ${isImmersive ? 'immersive' : ''} ${isHome ? 'home-scroll-hidden' : ''} ${isPlayerVisible ? 'no-scroll' : ''}`}
         >
           <Routes>
             <Route path="/" element={<HomePage />} />
