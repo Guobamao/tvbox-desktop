@@ -24,6 +24,20 @@ const COMPLETED_REMAINING_SEC = 60;
 const detailCache = new Map<string, VodDetail>();
 const detailInflight = new Map<string, Promise<VodDetail | null>>();
 
+interface HomeViewSnapshot {
+  siteKey: string;
+  sections: HomeSection[];
+  buckets: CategoryBucket[];
+  activeBucket: string;
+  activeSub: string;
+  browseItems: Vod[];
+  browsePage: number;
+  browseHasMore: boolean;
+  heroIdx: number;
+}
+
+let homeViewSnapshot: HomeViewSnapshot | null = null;
+
 function makeVodKey(siteKey: string, vodId: string): string {
   return `${siteKey}::${vodId}`;
 }
@@ -139,7 +153,6 @@ function sanitizeSynopsis(raw?: string): string {
 }
 
 export function HomePage() {
-  useScrollMemory('home');
   const navigate = useNavigate();
   const {
     settings,
@@ -152,17 +165,27 @@ export function HomePage() {
     showToast,
   } = useAppStore();
 
-  const [sections, setSections] = useState<HomeSection[]>([]);
-  const [buckets, setBuckets] = useState<CategoryBucket[]>([]);
-  const [activeBucket, setActiveBucket] = useState<string>('全部');
-  const [activeSub, setActiveSub] = useState<string>('');
-  const [browseItems, setBrowseItems] = useState<Vod[]>([]);
-  const [browsePage, setBrowsePage] = useState(1);
-  const [browseHasMore, setBrowseHasMore] = useState(false);
+  const enabledSites = useMemo(() => sites.filter((s) => s.enabled && !s.unsupported), [sites]);
+  const activeSiteKey = settings.homeSites[0] || '';
+  const activeSite = useMemo(
+    () => enabledSites.find((s) => s.key === activeSiteKey) || null,
+    [enabledSites, activeSiteKey],
+  );
+
+  const initialSnap =
+    homeViewSnapshot && homeViewSnapshot.siteKey === activeSiteKey ? homeViewSnapshot : null;
+
+  const [sections, setSections] = useState<HomeSection[]>(() => initialSnap?.sections ?? []);
+  const [buckets, setBuckets] = useState<CategoryBucket[]>(() => initialSnap?.buckets ?? []);
+  const [activeBucket, setActiveBucket] = useState<string>(() => initialSnap?.activeBucket ?? '全部');
+  const [activeSub, setActiveSub] = useState<string>(() => initialSnap?.activeSub ?? '');
+  const [browseItems, setBrowseItems] = useState<Vod[]>(() => initialSnap?.browseItems ?? []);
+  const [browsePage, setBrowsePage] = useState(() => initialSnap?.browsePage ?? 1);
+  const [browseHasMore, setBrowseHasMore] = useState(() => initialSnap?.browseHasMore ?? false);
   const [loadingHome, setLoadingHome] = useState(false);
   const [loadingBrowse, setLoadingBrowse] = useState(false);
 
-  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroIdx, setHeroIdx] = useState(() => initialSnap?.heroIdx ?? 0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroDetails, setHeroDetails] = useState<Record<string, VodDetail>>({});
   const [heroMedia, setHeroMedia] = useState<
@@ -178,12 +201,35 @@ export function HomePage() {
   const [addingSub, setAddingSub] = useState(false);
   const [presets, setPresets] = useState<SourcePresetInfo[]>([]);
 
-  const enabledSites = useMemo(() => sites.filter((s) => s.enabled && !s.unsupported), [sites]);
-  const activeSiteKey = settings.homeSites[0] || '';
-  const activeSite = useMemo(
-    () => enabledSites.find((s) => s.key === activeSiteKey) || null,
-    [enabledSites, activeSiteKey],
-  );
+  const homeContentReady =
+    sources.length === 0 || !activeSiteKey || (!loadingHome && !loadingBrowse && (sections.length > 0 || browseItems.length > 0));
+  useScrollMemory('home', homeContentReady);
+
+  // Keep in-memory snapshot synced so returning to Home renders immediately with exact height & scroll
+  useEffect(() => {
+    if (!activeSiteKey) return;
+    homeViewSnapshot = {
+      siteKey: activeSiteKey,
+      sections,
+      buckets,
+      activeBucket,
+      activeSub,
+      browseItems,
+      browsePage,
+      browseHasMore,
+      heroIdx,
+    };
+  }, [
+    activeSiteKey,
+    sections,
+    buckets,
+    activeBucket,
+    activeSub,
+    browseItems,
+    browsePage,
+    browseHasMore,
+    heroIdx,
+  ]);
 
   // Close home-site dropdown on outside click or Escape
   useEffect(() => {
@@ -211,11 +257,22 @@ export function HomePage() {
     }
   }, [sources.length]);
 
-  // Fetch home sections and category tree whenever active home site changes
+  // Fetch home sections and category tree whenever active home site changes (reuse snapshot when returning)
   useEffect(() => {
     if (!isTauriRuntime() || !activeSiteKey) {
       setSections([]);
       setBuckets([]);
+      return;
+    }
+    if (homeViewSnapshot && homeViewSnapshot.siteKey === activeSiteKey && homeViewSnapshot.sections.length > 0) {
+      setSections(homeViewSnapshot.sections);
+      setBuckets(homeViewSnapshot.buckets);
+      setActiveBucket(homeViewSnapshot.activeBucket);
+      setActiveSub(homeViewSnapshot.activeSub);
+      setBrowseItems(homeViewSnapshot.browseItems);
+      setBrowsePage(homeViewSnapshot.browsePage);
+      setBrowseHasMore(homeViewSnapshot.browseHasMore);
+      setHeroIdx(homeViewSnapshot.heroIdx);
       return;
     }
     let cancelled = false;
@@ -433,6 +490,7 @@ export function HomePage() {
 
   const selectHomeSite = async (siteKey: string) => {
     setSiteMenuOpen(false);
+    homeViewSnapshot = null;
     try {
       await updateSettings({ homeSites: [siteKey] });
       const target = enabledSites.find((s) => s.key === siteKey);

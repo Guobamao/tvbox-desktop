@@ -3,6 +3,7 @@ import { api, isTauriRuntime } from '@/api/tauri';
 import { useAppStore } from '@/store/appStore';
 import type { PlayerInfo, ThemeMode, UiDensity } from '@/types';
 import { ACCENT_PALETTE, resolveAccent } from '@/utils/media';
+import { useScrollMemory } from '@/utils/useScrollMemory';
 
 const ANCHORS = [
   { id: 'set-appearance', label: '外观' },
@@ -22,6 +23,7 @@ const PREVIEW_TEXTS = [
 ];
 
 export function SettingsPage() {
+  useScrollMemory('settings');
   const { settings, appInfo, updateSettings, openConfirm, showToast } = useAppStore();
   const [activeAnchor, setActiveAnchor] = useState('set-appearance');
   const [players, setPlayers] = useState<PlayerInfo[]>([]);

@@ -4,6 +4,7 @@ import { api, isTauriRuntime } from '@/api/tauri';
 import { useAppStore } from '@/store/appStore';
 import type { NetdiskAccountStatus, NetdiskProviderId, QrLoginSession } from '@/types';
 import { formatBytes } from '@/utils/media';
+import { useScrollMemory } from '@/utils/useScrollMemory';
 
 const BRAND_COLORS: Record<NetdiskProviderId, string> = {
   quark: '#3B82F6',
@@ -67,6 +68,7 @@ function StatusPill({ acc }: { acc: NetdiskAccountStatus }) {
 }
 
 export function NetdiskPage() {
+  useScrollMemory('netdisk');
   const { openConfirm, showToast } = useAppStore();
   const [accounts, setAccounts] = useState<NetdiskAccountStatus[]>([]);
   const [selectedId, setSelectedId] = useState<NetdiskProviderId>('quark');
