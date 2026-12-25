@@ -4,17 +4,21 @@
   "version": "2.0.0-alpha.0",
   "identifier": "com.tvbox.desktop",
   "build": {
-    "frontendDist": "../tauri-ui"
+    "beforeDevCommand": "npm run v2:dev",
+    "beforeBuildCommand": "npm run v2:build",
+    "devUrl": "http://127.0.0.1:5173",
+    "frontendDist": "../dist"
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "TVBox Desktop (Tauri 2 骨架)",
-        "width": 1120,
-        "height": 720,
-        "minWidth": 880,
-        "minHeight": 560,
+        "title": "TVBox Desktop",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 620,
+        "decorations": false,
         "center": true
       }
     ],

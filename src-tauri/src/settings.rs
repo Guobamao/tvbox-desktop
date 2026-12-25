@@ -202,10 +202,10 @@ fn default_theme() -> String {
     "system".to_string()
 }
 fn default_accent() -> String {
-    "#2563EB".to_string()
+    "#3B82F6".to_string()
 }
 fn default_density() -> String {
-    "compact".to_string()
+    "standard".to_string()
 }
 
 impl Default for AppSettings {

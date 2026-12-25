@@ -16,9 +16,14 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "build:win": "electron-vite build && electron-builder --win"
+    "build:win": "electron-vite build && electron-builder --win",
+    "v2:dev": "vite --config vite.config.web.ts",
+    "v2:build": "vite build --config vite.config.web.ts",
+    "v2:typecheck": "tsc --noEmit -p tsconfig.v2.json"
   },
   "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/api": "^2.13.0",
     "artplayer": "^5.4.0",
     "artplayer-plugin-danmuku": "^5.3.0",
     "cheerio": "^1.2.0",
@@ -28,6 +33,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-router-dom": "^7.18.4",
+    "tailwindcss": "^4.3.5",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
