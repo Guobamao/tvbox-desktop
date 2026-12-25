@@ -7,6 +7,8 @@
 
 > 本仓库最初基于 [hgtuj5688/tvbox-desktop](https://github.com/hgtuj5688/tvbox-desktop) 二次开发，并在 `v2.0.0` 完成 Rust + Tauri 2 全量重构。
 
+![首页](docs/shots/home1.png)
+
 | 项目 | 说明 |
 | --- | --- |
 | **技术栈** | Tauri 2 · Rust (`axum` / `reqwest` + `rustls` / `tokio`) · React 19 · TypeScript · Tailwind CSS v4 · Zustand · ArtPlayer + hls.js |
@@ -38,6 +40,30 @@
 - **多协议影视源与聚合搜索**
   - 支持标准 TVBox 订阅、`netdisk_spider`（`wogg` / `fishcloud` 多域名故障切换）、`t4`、苹果 CMS（`cms`/`api`）及网页规则站（`html`）。
   - 并发聚合搜索、实时进度条、站点筛选、4K 优先/最新排序与搜索历史；跨路由保持滚动位置与首页视图快照。
+
+---
+
+## 界面预览
+
+| 首页推荐与分类 | 聚合搜索 |
+| --- | --- |
+| ![首页推荐与分类](docs/shots/home2.png) | ![聚合搜索](docs/shots/search.png) |
+
+| 影片详情 | 沉浸式播放器 |
+| --- | --- |
+| ![影片详情](docs/shots/detail.png) | ![沉浸式播放器](docs/shots/player1.png) |
+
+| 我的收藏 | 观看历史 |
+| --- | --- |
+| ![我的收藏](docs/shots/library.png) | ![观看历史](docs/shots/history.png) |
+
+| 影视源管理 | 网盘账号 |
+| --- | --- |
+| ![影视源管理](docs/shots/source.png) | ![网盘账号](docs/shots/netdisk.png) |
+
+| 系统设置 |
+| --- |
+| ![系统设置](docs/shots/settings.png) |
 
 ---
 
