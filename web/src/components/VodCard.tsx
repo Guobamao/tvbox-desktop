@@ -14,7 +14,7 @@ export function VodCard({ vod, showSite = false, onClick }: VodCardProps) {
         <PosterImage
           src={vod.vod_pic}
           alt={vod.vod_name}
-          className="poster-art w-full h-full object-cover transition-transform duration-500"
+          className="poster-art w-full h-full object-cover"
         />
         {vod.vod_remarks && (
           <div className="absolute top-2.5 right-2.5 max-w-[82%] truncate px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white/95 bg-black/58 backdrop-blur-md border border-white/12">

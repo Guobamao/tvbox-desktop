@@ -130,16 +130,20 @@ export function DanmakuMatchModal({
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="danmaku-modal-title"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-4 modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[700px] rounded-[20px] glass-strong p-6 relative">
+      <div className="w-full max-w-[700px] modal-panel surface-glass-strong p-6 relative">
         <button
           type="button"
+          aria-label="关闭"
           onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer transition-colors"
           style={{ color: 'var(--text-secondary)' }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -147,7 +151,7 @@ export function DanmakuMatchModal({
           </svg>
         </button>
 
-        <h3 className="text-[17px] font-semibold mb-1">弹幕手动匹配</h3>
+        <h3 id="danmaku-modal-title" className="text-[17px] font-semibold mb-1">弹幕手动匹配</h3>
         <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-secondary)' }}>
           自动定位已匹配剧目与集数，支持跨平台检索或直接输入弹幕 URL
         </p>

@@ -343,8 +343,8 @@ export function NetdiskPage() {
         </div>
       </section>
 
-      {/* Panoramic Telemetry Strip */}
-      <section className="glass-surface rounded-[16px] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x mb-5">
+      {/* Panoramic Telemetry Strip (Solid Surface) */}
+      <section className="surface-solid rounded-[16px] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x mb-5">
         <div className="px-5 py-3.5">
           <div className="text-[11.5px] mb-1" style={{ color: 'var(--text-muted)' }}>
             账号状态
@@ -429,7 +429,7 @@ export function NetdiskPage() {
           })}
 
           {reservedAccounts.length > 0 && (
-            <div className="glass-surface rounded-[14px] overflow-hidden mt-1">
+            <div className="surface-solid rounded-[16px] overflow-hidden mt-1">
               <button
                 type="button"
                 onClick={() => setExtOpen((v) => !v)}
@@ -476,8 +476,8 @@ export function NetdiskPage() {
           )}
         </div>
 
-        {/* Right Workbench Detail */}
-        <div className="lg:col-span-8 glass-surface rounded-[18px] p-6 sm:p-7 min-h-[480px] flex flex-col justify-between">
+        {/* Right Workbench Detail (Solid Surface) */}
+        <div className="lg:col-span-8 surface-solid rounded-[16px] p-6 sm:p-7 min-h-[480px] flex flex-col justify-between">
           {selected && !showAuthPanel ? (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-4 pb-5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>

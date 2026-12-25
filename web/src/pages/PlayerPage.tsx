@@ -471,11 +471,8 @@ export function PlayerPage({
             )}
           </div>
 
-          {/* Bottom Utility Bar */}
-          <div
-            className="shrink-0 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-            style={{ background: 'var(--bg-card)', borderTop: '1px solid var(--border-subtle)' }}
-          >
+          {/* Bottom Utility Bar (Strong Glass) */}
+          <div className="player-control-bar shrink-0 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
                 type="button"

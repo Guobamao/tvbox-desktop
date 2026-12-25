@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
+import { AddSourceModal } from '@/components/AddSourceModal';
 import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
 import { useAppStore } from '@/store/appStore';
@@ -524,8 +525,8 @@ export function HomePage() {
   // Empty state: no subscription sources configured
   if (sources.length === 0) {
     return (
-      <main className="relative z-10 min-h-full flex items-center justify-center px-6 pt-20 pb-14">
-        <div className="w-full max-w-[520px] rounded-[28px] glass-surface p-11 text-center relative overflow-hidden">
+      <main className="relative z-10 min-h-full flex items-center justify-center px-6 pt-20 pb-14 page-enter">
+        <div className="w-full max-w-[520px] rounded-[24px] surface-solid p-11 text-center relative overflow-hidden">
           <div
             className="w-16 h-16 mx-auto mb-6 rounded-[20px] flex items-center justify-center"
             style={{
@@ -565,17 +566,18 @@ export function HomePage() {
             )}
           </div>
         </div>
-        {addModalOpen && (
-          <AddSourceDialog
-            name={newSubName}
-            url={newSubUrl}
-            busy={addingSub}
-            onNameChange={setNewSubName}
-            onUrlChange={setNewSubUrl}
-            onClose={() => setAddModalOpen(false)}
-            onConfirm={() => void handleAddSource()}
-          />
-        )}
+        <AddSourceModal
+          open={addModalOpen}
+          name={newSubName}
+          url={newSubUrl}
+          busy={addingSub}
+          presets={presets}
+          onNameChange={setNewSubName}
+          onUrlChange={setNewSubUrl}
+          onSelectPreset={(id) => void handleUsePreset(id)}
+          onClose={() => setAddModalOpen(false)}
+          onConfirm={() => void handleAddSource()}
+        />
       </main>
     );
   }
@@ -1135,79 +1137,5 @@ function HomePosterCard({ vod, onPlay, onDetail }: HomePosterCardProps) {
         {subtitle || '\u00A0'}
       </div>
     </article>
-  );
-}
-
-interface AddSourceDialogProps {
-  name: string;
-  url: string;
-  busy: boolean;
-  onNameChange: (v: string) => void;
-  onUrlChange: (v: string) => void;
-  onClose: () => void;
-  onConfirm: () => void;
-}
-
-function AddSourceDialog({
-  name,
-  url,
-  busy,
-  onNameChange,
-  onUrlChange,
-  onClose,
-  onConfirm,
-}: AddSourceDialogProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-[440px] rounded-[20px] glass-strong p-6">
-        <h3 className="text-[17px] font-semibold mb-1.5">添加订阅源</h3>
-        <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-secondary)' }}>
-          支持标准 TVBox JSON 订阅链接或本地配置文件路径
-        </p>
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => onNameChange(e.target.value)}
-          placeholder="订阅名称（可选）"
-          className="cinema-input w-full text-[13px] mb-3"
-        />
-        <input
-          type="text"
-          value={url}
-          onChange={(e) => onUrlChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') onConfirm();
-          }}
-          placeholder="https://example.com/tvbox/config.json"
-          className="cinema-input w-full font-mono text-[12.5px] mb-5"
-        />
-        <div className="flex justify-end gap-2.5">
-          <button type="button" onClick={onClose} className="frosted-btn px-4 py-2 rounded-full text-[13px]">
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className="frosted-btn primary px-5 py-2 rounded-full text-[13px] font-medium"
-          >
-            {busy ? '同步中...' : '保存并同步'}
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }

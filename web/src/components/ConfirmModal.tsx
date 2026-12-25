@@ -26,12 +26,12 @@ export function ConfirmModal() {
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeConfirm();
       }}
     >
-      <div className="w-full max-w-[400px] rounded-[20px] glass-strong p-6">
+      <div className="w-full max-w-[400px] modal-panel surface-glass-strong p-6">
         <h3 id="confirm-modal-title" className="text-[16.5px] font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>
           {confirm.title}
         </h3>

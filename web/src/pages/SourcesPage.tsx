@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, isTauriRuntime } from '@/api/tauri';
+import { AddSourceModal } from '@/components/AddSourceModal';
 import { ScrollDock } from '@/components/ScrollDock';
+import { SearchInput } from '@/components/SearchInput';
 import { useAppStore } from '@/store/appStore';
 import type { Site, SourcePresetInfo, TestResult } from '@/types';
 import { useScrollMemory } from '@/utils/useScrollMemory';
@@ -248,8 +250,8 @@ export function SourcesPage() {
         </div>
       </section>
 
-      {/* Subscriptions Panel */}
-      <section className="glass-surface rounded-[16px] p-5 mb-6">
+      {/* Subscriptions Panel (Solid Surface) */}
+      <section className="surface-solid rounded-[16px] p-5 mb-6">
         <div className="flex items-center justify-between gap-3 mb-3">
           <span className="text-[12.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
             已配置订阅源 ({sources.length})
@@ -311,33 +313,12 @@ export function SourcesPage() {
 
       {/* Site Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="inline-search-box w-64 sm:w-80">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" style={{ color: 'var(--text-muted)' }} className="shrink-0">
-            <circle cx="11" cy="11" r="7.5" />
-            <path d="M20 20l-3.5-3.5" />
-          </svg>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索站点名称、来源或协议..."
-            className="w-full bg-transparent outline-none text-[13px]"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          {query && (
-            <button
-              type="button"
-              title="清空"
-              onClick={() => setQuery('')}
-              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/15 shrink-0 cursor-pointer"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
-            </button>
-          )}
-        </div>
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="搜索站点名称、来源或协议..."
+          className="w-64 sm:w-80"
+        />
         <div className="text-[12.5px] font-mono" style={{ color: 'var(--text-secondary)' }}>
           {batchProgress
             ? `正在并发测速 ${batchProgress.done} / ${batchProgress.total}...`
@@ -425,74 +406,18 @@ export function SourcesPage() {
         )}
       </div>
 
-      {/* Add Source Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setAddOpen(false);
-          }}
-        >
-          <div className="w-full max-w-[460px] rounded-[20px] glass-strong p-6">
-            <h3 className="text-[17px] font-semibold mb-1.5">添加订阅源</h3>
-            <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-secondary)' }}>
-              输入 TVBox JSON 订阅链接，或直接导入内置推荐模板
-            </p>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="订阅名称（可选）"
-              className="cinema-input w-full text-[13px] mb-3"
-            />
-            <input
-              type="text"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleAddSource();
-              }}
-              placeholder="https://example.com/tvbox/config.json"
-              className="cinema-input w-full font-mono text-[12.5px] mb-4"
-            />
-
-            {presets.length > 0 && (
-              <div className="mb-5">
-                <div className="text-[11.5px] mb-2" style={{ color: 'var(--text-muted)' }}>
-                  或一键导入内置模板
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {presets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      disabled={adding}
-                      onClick={() => void handleAddPreset(p.id)}
-                      className="filter-pill px-3 py-1 rounded-full text-[12px]"
-                    >
-                      {p.name} ({p.siteCount}站)
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2.5">
-              <button type="button" onClick={() => setAddOpen(false)} className="frosted-btn px-4 py-2 rounded-full text-[13px]">
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={adding}
-                onClick={() => void handleAddSource()}
-                className="frosted-btn primary px-5 py-2 rounded-full text-[13px] font-medium"
-              >
-                {adding ? '同步中...' : '保存并同步'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AddSourceModal
+        open={addOpen}
+        name={newName}
+        url={newUrl}
+        busy={adding}
+        presets={presets}
+        onNameChange={setNewName}
+        onUrlChange={setNewUrl}
+        onSelectPreset={(id) => void handleAddPreset(id)}
+        onClose={() => setAddOpen(false)}
+        onConfirm={() => void handleAddSource()}
+      />
 
       <ScrollDock />
     </main>

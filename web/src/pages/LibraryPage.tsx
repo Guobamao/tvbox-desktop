@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/api/tauri';
 import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
+import { SearchInput } from '@/components/SearchInput';
 import { useAppStore } from '@/store/appStore';
 import { formatDuration, formatRelativeTime } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
@@ -95,33 +96,12 @@ export function LibraryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-search-box w-56 sm:w-64">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" style={{ color: 'var(--text-muted)' }} className="shrink-0">
-              <circle cx="11" cy="11" r="7.5" />
-              <path d="M20 20l-3.5-3.5" />
-            </svg>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="筛选片名..."
-              className="w-full bg-transparent outline-none text-[13px]"
-              style={{ color: 'var(--text-primary)' }}
-            />
-            {query && (
-              <button
-                type="button"
-                title="清空"
-                onClick={() => setQuery('')}
-                className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/15 shrink-0 cursor-pointer"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="筛选片名..."
+            className="w-56 sm:w-64"
+          />
 
           <div className="seg-control">
             <button
@@ -162,7 +142,7 @@ export function LibraryPage() {
                 }
               >
                 <div className="poster-frame">
-                  <PosterImage src={fav.pic} alt={fav.name} className="poster-art w-full h-full object-cover transition-transform duration-500" />
+                  <PosterImage src={fav.pic} alt={fav.name} className="poster-art w-full h-full object-cover" />
                   {fav.remarks && (
                     <div className="absolute top-2.5 right-2.5 max-w-[82%] truncate px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white/95 bg-black/58 backdrop-blur-md">
                       {fav.remarks}
@@ -212,7 +192,7 @@ export function LibraryPage() {
                   )
                 }
               >
-                <PosterImage src={group.pic || latest.pic} alt={group.name} className="w-full h-full object-cover" />
+                <PosterImage src={group.pic || latest.pic} alt={group.name} className="continue-art w-full h-full object-cover object-[center_24%]" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
                 {group.items.length > 1 && (
                   <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white/95 bg-black/55 backdrop-blur-md">
