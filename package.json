@@ -19,7 +19,8 @@
     "build:win": "electron-vite build && electron-builder --win",
     "v2:dev": "vite --config vite.config.web.ts",
     "v2:build": "vite build --config vite.config.web.ts",
-    "v2:typecheck": "tsc --noEmit -p tsconfig.v2.json"
+    "v2:typecheck": "tsc --noEmit -p tsconfig.v2.json",
+    "v2:selftest": "node scripts/v2-selftest.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
