@@ -258,17 +258,22 @@ export function NetdiskPage() {
   };
 
   const handleCleanCache = (acc?: NetdiskAccountStatus) => {
+    const count = acc ? acc.cacheFileCount : totalCacheFiles;
+    if (count === 0) {
+      showToast(acc ? `${acc.name} 暂无可清理的临时缓存` : '暂无可清理的临时缓存', 'info');
+      return;
+    }
     openConfirm({
       title: acc ? `清空 ${acc.name} 缓存` : '一键清理全部缓存',
       desc: acc
-        ? `将清理 ${acc.name} 临时目录「${acc.cacheDirName}」中的转存文件。`
-        : '将清理所有已登录网盘中的临时转存缓存文件，确定继续吗？',
+        ? `将清理 ${acc.name} 临时目录「${acc.cacheDirName}」中的 ${acc.cacheFileCount} 个转存文件。`
+        : `将清理所有已登录网盘中的 ${totalCacheFiles} 个临时转存缓存文件，确定继续吗？`,
       confirmLabel: '清理缓存',
       danger: true,
       onConfirm: async () => {
         const summary = await api.netdiskCleanCache(acc?.provider);
         await loadAccounts();
-        showToast(`已清理 ${summary.removed} 个临时转存文件`);
+        showToast(`已清理 ${summary.removed} 个临时转存文件`, 'success');
       },
     });
   };
@@ -620,18 +625,23 @@ export function NetdiskPage() {
               <div className="mt-6 rounded-[14px] p-4 flex items-center justify-between gap-4" style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}>
                 <div>
                   <div className="text-[14px] font-semibold">
-                    防爆盘临时转存缓存（{selected.cacheFileCount} 个文件）
+                    {selected.cacheFileCount > 0
+                      ? `防爆盘临时转存缓存（${selected.cacheFileCount} 个文件）`
+                      : '防爆盘临时转存缓存（暂无缓存）'}
                   </div>
                   <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    达到上限或退出软件时将自动按 FIFO 清理，也可随时手动清空
+                    {selected.cacheFileCount > 0
+                      ? '达到上限或退出软件时将自动按 FIFO 清理，也可随时手动清空'
+                      : '当前目录整洁，播放网盘资源时才会按需写入临时转存文件'}
                   </div>
                 </div>
                 <button
                   type="button"
+                  disabled={selected.cacheFileCount === 0}
                   onClick={() => handleCleanCache(selected)}
                   className="frosted-btn px-4 py-2 rounded-full text-[12.5px] font-medium shrink-0"
                 >
-                  清空此盘缓存
+                  {selected.cacheFileCount > 0 ? '清空此盘缓存' : '暂无缓存'}
                 </button>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, isTauriRuntime } from '@/api/tauri';
 import { AddSourceModal } from '@/components/AddSourceModal';
+import { EmptyState } from '@/components/EmptyState';
 import { ScrollDock } from '@/components/ScrollDock';
 import { SearchInput } from '@/components/SearchInput';
 import { useAppStore } from '@/store/appStore';
@@ -268,10 +269,14 @@ export function SourcesPage() {
 
   const handleEnableAll = async () => {
     const keys = visibleSites.filter((s) => !s.unsupported).map((s) => s.key);
-    if (keys.length === 0) return;
-    await api.sitesSetManyEnabled(keys, true);
-    await refreshSourcesAndSites();
-    showToast(`已启用 ${keys.length} 个站点`);
+    if (keys.length === 0) return showToast('没有可启用的站点');
+    try {
+      await api.sitesSetManyEnabled(keys, true);
+      await refreshSourcesAndSites();
+      showToast(`已启用 ${keys.length} 个站点`);
+    } catch (err) {
+      showToast(`批量启用失败：${String(err)}`);
+    }
   };
 
   const handleDisableAll = () => {
@@ -295,7 +300,13 @@ export function SourcesPage() {
     try {
       const res = await api.sitesTest(key);
       setTestingMap((prev) => ({ ...prev, [key]: res }));
+      showToast(res.ok ? `站点连通正常 (${res.ms}ms)` : `测速失败：${res.message}`);
       return res;
+    } catch (err) {
+      const message = String(err);
+      setTestingMap((prev) => ({ ...prev, [key]: { ok: false, ms: 0, message } }));
+      showToast(`测速失败：${message}`);
+      return null;
     } finally {
       setTestingKey((cur) => (cur === key ? null : cur));
     }
@@ -327,8 +338,12 @@ export function SourcesPage() {
   };
 
   const handleSetHomeSite = async (site: Site) => {
-    await updateSettings({ homeSites: [site.key] });
-    showToast(`已设「${site.name}」为首页源`);
+    try {
+      await updateSettings({ homeSites: [site.key] });
+      showToast(`已设「${site.name}」为首页源`);
+    } catch (err) {
+      showToast(`设置首页源失败：${String(err)}`);
+    }
   };
 
   return (
@@ -458,19 +473,18 @@ export function SourcesPage() {
             })}
           </div>
         ) : (
-          <div className="py-8 text-center">
-            <div className="text-[13.5px] font-medium mb-1">尚未添加任何订阅源</div>
-            <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-muted)' }}>
-              点击右上角「添加订阅源」或导入已有备份文件
-            </p>
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="frosted-btn primary px-4 py-1.5 rounded-full text-[12.5px] font-medium"
-            >
-              添加订阅源
-            </button>
-          </div>
+          <EmptyState
+            compact
+            icon={
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 8v8M8 12h8" />
+              </svg>
+            }
+            title="尚未添加任何订阅源"
+            description="点击「添加订阅源」或导入已有备份文件，即可启用全站片源与聚合搜索"
+            actions={[{ label: '添加订阅源', primary: true, onClick: openAddModal }]}
+          />
         )}
       </section>
 
@@ -593,9 +607,18 @@ export function SourcesPage() {
             );
           })
         ) : (
-          <div className="py-16 text-center text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
-            未找到匹配的影视站点
-          </div>
+          <EmptyState
+            compact
+            icon={
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="7.5" />
+                <path d="M20 20l-3.5-3.5" />
+              </svg>
+            }
+            title="未找到匹配的影视站点"
+            description={q ? '可清空关键词查看全部已同步站点' : '添加并同步订阅源后将在此展示下属站点'}
+            actions={q ? [{ label: '清空筛选', onClick: () => setQuery('') }] : undefined}
+          />
         )}
       </div>
 

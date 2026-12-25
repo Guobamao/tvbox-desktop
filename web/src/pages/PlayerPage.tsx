@@ -100,7 +100,7 @@ export function PlayerPage({
   visible,
 }: PlayerPageProps) {
   const navigate = useNavigate();
-  const { settings, library, updateSettings, refreshLibrary, setPlayerHeader, showToast } = useAppStore();
+  const { settings, library, commandPaletteOpen, updateSettings, refreshLibrary, setPlayerHeader, showToast } = useAppStore();
 
   // Playback target & catalog state
   const [detail, setDetail] = useState<VodDetail | null>(initialDetail ?? null);
@@ -1224,6 +1224,7 @@ export function PlayerPage({
   // Keep latest handlers in a ref so the global keyboard listener registers once per visibility cycle
   const keyActionsRef = useRef({
     matchModalOpen,
+    commandPaletteOpen,
     activePopover,
     drawerTab,
     muted,
@@ -1235,6 +1236,7 @@ export function PlayerPage({
   });
   keyActionsRef.current = {
     matchModalOpen,
+    commandPaletteOpen,
     activePopover,
     drawerTab,
     muted,
@@ -1250,7 +1252,12 @@ export function PlayerPage({
     if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const cur = keyActionsRef.current;
-      if (cur.matchModalOpen || isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+      if (
+        cur.matchModalOpen ||
+        cur.commandPaletteOpen ||
+        isEditableElement(e.target) ||
+        isEditableElement(document.activeElement)
+      ) {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1363,7 +1370,7 @@ export function PlayerPage({
 
     const onWheel = (e: WheelEvent) => {
       const cur = keyActionsRef.current;
-      if (cur.matchModalOpen || cur.drawerTab !== null) return;
+      if (cur.matchModalOpen || cur.commandPaletteOpen || cur.drawerTab !== null) return;
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) < 1) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       if (target?.closest('.player-drawer-overlay, .player-glass-panel')) return;

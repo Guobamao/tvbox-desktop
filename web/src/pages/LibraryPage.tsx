@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/api/tauri';
+import { EmptyState } from '@/components/EmptyState';
 import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
 import { SearchInput } from '@/components/SearchInput';
@@ -332,42 +333,36 @@ export function LibraryPage() {
             })}
           </div>
         ) : (
-          <div className="py-20 flex flex-col items-center justify-center text-center">
-            <div
-              className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
-              style={{ background: 'var(--chip-bg)', color: 'var(--text-muted)' }}
-            >
+          <EmptyState
+            icon={
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
               </svg>
-            </div>
-            <div className="text-[15px] font-medium mb-1">
-              {q || favSiteFilter !== '全部' ? '未找到匹配的收藏影片' : '还没有收藏任何影片'}
-            </div>
-            <p className="text-[13px] mb-5 max-w-sm" style={{ color: 'var(--text-secondary)' }}>
-              {q || favSiteFilter !== '全部'
+            }
+            title={q || favSiteFilter !== '全部' ? '未找到匹配的收藏影片' : '还没有收藏任何影片'}
+            description={
+              q || favSiteFilter !== '全部'
                 ? '可清空筛选条件查看全部收藏片单'
-                : '在影片详情页点击「收藏」，即可把想看的电影和剧集收入本地片单'}
-            </p>
-            {!q && favSiteFilter === '全部' && (
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => navigate('/')}
-                  className="frosted-btn primary px-5 py-2 rounded-full text-[13px] font-medium"
-                >
-                  前往首页逛逛
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/search')}
-                  className="frosted-btn px-5 py-2 rounded-full text-[13px] font-medium"
-                >
-                  去搜索影片
-                </button>
-              </div>
-            )}
-          </div>
+                : '在影片详情页点击「收藏」，即可把想看的电影和剧集收入本地片单'
+            }
+            actions={
+              q || favSiteFilter !== '全部'
+                ? [
+                    {
+                      label: '重置筛选',
+                      primary: true,
+                      onClick: () => {
+                        setQuery('');
+                        setFavSiteFilter('全部');
+                      },
+                    },
+                  ]
+                : [
+                    { label: '前往首页逛逛', primary: true, onClick: () => navigate('/') },
+                    { label: '去搜索影片', onClick: () => navigate('/search') },
+                  ]
+            }
+          />
         )
       ) : filteredHistory.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -499,16 +494,37 @@ export function LibraryPage() {
           })}
         </div>
       ) : (
-        <div className="py-20 flex flex-col items-center justify-center text-center">
-          <div className="text-[15px] font-medium mb-1">
-            {q || historyFilter !== 'all' ? '未找到匹配的观看记录' : '暂无观看历史'}
-          </div>
-          <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-            {q || historyFilter !== 'all'
+        <EmptyState
+          icon={
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="12 7 12 12 15.5 14" />
+            </svg>
+          }
+          title={q || historyFilter !== 'all' ? '未找到匹配的观看记录' : '暂无观看历史'}
+          description={
+            q || historyFilter !== 'all'
               ? '可切换筛选条件或清空关键词查看全部记录'
-              : '播放影片后，系统会自动记录您的观看进度以便续播'}
-          </p>
-        </div>
+              : '播放影片后，系统会自动记录您的观看进度以便跨源续播'
+          }
+          actions={
+            q || historyFilter !== 'all'
+              ? [
+                  {
+                    label: '重置筛选',
+                    primary: true,
+                    onClick: () => {
+                      setQuery('');
+                      setHistoryFilter('all');
+                    },
+                  },
+                ]
+              : [
+                  { label: '前往首页观影', primary: true, onClick: () => navigate('/') },
+                  { label: '去搜索影片', onClick: () => navigate('/search') },
+                ]
+          }
+        />
       )}
 
       <ScrollDock subtle />

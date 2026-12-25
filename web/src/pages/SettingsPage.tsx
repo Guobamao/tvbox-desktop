@@ -27,6 +27,7 @@ export function SettingsPage() {
   const { settings, appInfo, updateSettings, openConfirm, showToast } = useAppStore();
   const [activeAnchor, setActiveAnchor] = useState('set-appearance');
   const [players, setPlayers] = useState<PlayerInfo[]>([]);
+  const [detectingPlayers, setDetectingPlayers] = useState(false);
   const [dmTestResult, setDmTestResult] = useState<string>('');
   const [testingDm, setTestingDm] = useState(false);
 
@@ -135,7 +136,9 @@ export function SettingsPage() {
       setDmTestResult(res.ok ? `已连通 · ${res.ms}ms` : res.message);
       showToast(res.ok ? `弹幕接口连通正常 (${res.ms}ms)` : `连通失败：${res.message}`);
     } catch (err) {
-      setDmTestResult(String(err));
+      const msg = String(err);
+      setDmTestResult(msg);
+      showToast(`弹幕接口测试失败：${msg}`);
     } finally {
       setTestingDm(false);
     }
@@ -359,14 +362,24 @@ export function SettingsPage() {
                 </div>
                 <button
                   type="button"
+                  disabled={detectingPlayers}
                   onClick={async () => {
-                    const list = await api.playerDetect();
-                    setPlayers(list);
-                    showToast(list.length > 0 ? `已检测到 ${list.map((p) => p.name).join('、')}` : '未检测到本地播放器');
+                    setDetectingPlayers(true);
+                    try {
+                      const list = await api.playerDetect();
+                      setPlayers(list);
+                      showToast(
+                        list.length > 0 ? `已检测到 ${list.map((p) => p.name).join('、')}` : '未检测到本地播放器',
+                      );
+                    } catch (err) {
+                      showToast(`探测外部播放器失败：${String(err)}`);
+                    } finally {
+                      setDetectingPlayers(false);
+                    }
                   }}
                   className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                 >
-                  重新探测
+                  {detectingPlayers ? '探测中...' : '重新探测'}
                 </button>
               </div>
 
@@ -752,8 +765,12 @@ export function SettingsPage() {
                   type="button"
                   onClick={async () => {
                     const dir = appInfo?.data_dir || './data';
-                    await navigator.clipboard.writeText(dir);
-                    showToast('已复制便携数据目录路径');
+                    try {
+                      await navigator.clipboard.writeText(dir);
+                      showToast('已复制便携数据目录路径');
+                    } catch (err) {
+                      showToast(`复制失败：${String(err)}`);
+                    }
                   }}
                   className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                 >

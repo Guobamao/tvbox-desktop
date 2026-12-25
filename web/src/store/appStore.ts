@@ -12,6 +12,14 @@ import type {
 } from '@/types';
 import { resolveAccent } from '@/utils/media';
 
+export type ToastVariant = 'success' | 'error' | 'warning' | 'info';
+
+export interface ToastState {
+  id: number;
+  message: string;
+  type: ToastVariant;
+}
+
 export interface ConfirmDialogState {
   open: boolean;
   title: string;
@@ -45,7 +53,8 @@ interface AppStoreState {
   sources: ConfigSource[];
   sites: Site[];
   pinned: boolean;
-  toast: string | null;
+  toast: ToastState | null;
+  commandPaletteOpen: boolean;
   confirm: ConfirmDialogState;
   playerHeader: PlayerHeaderInfo | null;
   searchState: SearchCacheState;
@@ -55,7 +64,8 @@ interface AppStoreState {
   refreshSourcesAndSites: () => Promise<void>;
   updateSettings: (patch: Record<string, unknown>) => Promise<void>;
   togglePin: () => Promise<void>;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, type?: ToastVariant) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   openConfirm: (opts: Omit<ConfirmDialogState, 'open'>) => void;
   closeConfirm: () => void;
   setPlayerHeader: (info: PlayerHeaderInfo | null) => void;
@@ -126,6 +136,16 @@ export function applyVisualTheme(theme: ThemeMode, accentHex: string, density: U
 }
 
 let toastTimer: number | null = null;
+let toastSeq = 0;
+
+function inferToastType(msg: string): ToastVariant {
+  if (/失败|错误|异常|不支持/.test(msg)) return 'error';
+  if (/过期|未检测|已为空|暂无|请输入|未找到|没有可/.test(msg)) return 'warning';
+  if (/已添加|已导入|已同步|已复制|已保存|已清理|已切换|已启用|已设为|已设|已恢复|已加载|已开启|已更新|登录成功|检测完成|连通正常|完成/.test(msg)) {
+    return 'success';
+  }
+  return 'info';
+}
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
@@ -136,6 +156,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   sites: [],
   pinned: false,
   toast: null,
+  commandPaletteOpen: false,
   confirm: { open: false, title: '', desc: '', onConfirm: null },
   playerHeader: null,
   searchState: {
@@ -216,14 +237,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  showToast: (msg) => {
+  showToast: (msg, explicitType) => {
+    const clean = msg.trim();
+    if (!clean) return;
+    const type = explicitType ?? inferToastType(clean);
+    const current = get().toast;
+
+    // Deduplicate identical active message so rapid clicks never stack/flicker the same toast
     if (toastTimer) window.clearTimeout(toastTimer);
-    set({ toast: msg });
+    if (!current || current.message !== clean || current.type !== type) {
+      toastSeq += 1;
+      set({ toast: { id: toastSeq, message: clean, type } });
+    }
+    const duration = type === 'error' ? 3200 : 2400;
     toastTimer = window.setTimeout(() => {
       set({ toast: null });
       toastTimer = null;
-    }, 2400);
+    }, duration);
   },
+
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
 
   openConfirm: (opts) => set({ confirm: { ...opts, open: true } }),
   closeConfirm: () => set({ confirm: { open: false, title: '', desc: '', onConfirm: null } }),

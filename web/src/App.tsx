@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { CommandPalette } from '@/components/CommandPalette';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { Toast } from '@/components/Toast';
 import { TopNav } from '@/components/TopNav';
@@ -41,6 +42,7 @@ function AppShell() {
   const navigate = useNavigate();
   const init = useAppStore((s) => s.init);
   const settings = useAppStore((s) => s.settings);
+  const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const [activePlayer, setActivePlayer] = useState<ActivePlayerTarget | null>(null);
 
   const parsedPlayer = parsePlayerPath(location.pathname, location.search);
@@ -91,7 +93,7 @@ function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        navigate('/search');
+        setCommandPaletteOpen(!useAppStore.getState().commandPaletteOpen);
       } else if (e.altKey && e.key === 'ArrowLeft') {
         if (ROOT_PATHS.has(location.pathname)) return;
         const idx = typeof window.history.state?.idx === 'number' ? window.history.state.idx : 0;
@@ -137,6 +139,7 @@ function AppShell() {
         </div>
       </div>
       <ConfirmModal />
+      <CommandPalette />
       <Toast />
     </>
   );

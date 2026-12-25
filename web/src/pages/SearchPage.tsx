@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
+import { EmptyState } from '@/components/EmptyState';
 import { ScrollDock } from '@/components/ScrollDock';
 import { VodCard } from '@/components/VodCard';
 import { useAppStore } from '@/store/appStore';
@@ -307,25 +308,34 @@ export function SearchPage() {
           </div>
         ) : (
           !searchState.searching && (
-            <div className="py-20 flex flex-col items-center justify-center text-center">
-              <div
-                className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
-                style={{ background: 'var(--chip-bg)', color: 'var(--text-muted)' }}
-              >
+            <EmptyState
+              icon={
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="7.5" />
                   <path d="M20 20l-3.5-3.5" />
                 </svg>
-              </div>
-              <div className="text-[15px] font-medium mb-1">
-                {searchState.results.length > 0 ? '未找到相关影片' : '聚合搜索全站影视资源'}
-              </div>
-              <p className="text-[13px] max-w-sm" style={{ color: 'var(--text-secondary)' }}>
-                {searchState.results.length > 0
+              }
+              title={searchState.results.length > 0 ? '未找到相关影片' : '聚合搜索全站影视资源'}
+              description={
+                searchState.results.length > 0
                   ? '可尝试精简关键词，或前往「影视源」启用更多站点后重试'
-                  : '输入片名、导演或演员后按回车，即可并发检索全部已启用站点'}
-              </p>
-            </div>
+                  : '输入片名、导演或演员后按回车，即可并发检索全部已启用站点；按 Ctrl+K 可随时唤起全局命令面板'
+              }
+              actions={
+                searchState.results.length > 0
+                  ? [
+                      {
+                        label: '清空关键词',
+                        onClick: () => {
+                          setSearchState({ keyword: '', results: [], siteFilter: '全部' });
+                          inputRef.current?.focus();
+                        },
+                      },
+                      { label: '管理影视源', primary: true, onClick: () => navigate('/sources') },
+                    ]
+                  : undefined
+              }
+            />
           )
         )}
       </section>
