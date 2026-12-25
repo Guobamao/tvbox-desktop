@@ -118,7 +118,14 @@ function loadSearchHistory(): string[] {
   }
 }
 
-export function applyVisualTheme(theme: ThemeMode, accentHex: string, density: UiDensity) {
+let themeAnimTimer: number | null = null;
+
+export function applyVisualTheme(
+  theme: ThemeMode,
+  accentHex: string,
+  density: UiDensity,
+  animate = false,
+) {
   const root = document.documentElement;
   const resolved =
     theme === 'system'
@@ -126,6 +133,19 @@ export function applyVisualTheme(theme: ThemeMode, accentHex: string, density: U
         ? 'light'
         : 'dark'
       : theme;
+  const prevTheme = root.getAttribute('data-theme');
+
+  if (animate && prevTheme && prevTheme !== resolved) {
+    root.classList.add('theme-animating');
+    // Force style recalc so Chromium registers transition rules before data-theme flips colors
+    void root.offsetWidth;
+    if (themeAnimTimer !== null) window.clearTimeout(themeAnimTimer);
+    themeAnimTimer = window.setTimeout(() => {
+      root.classList.remove('theme-animating');
+      themeAnimTimer = null;
+    }, 520);
+  }
+
   root.setAttribute('data-theme', resolved);
   root.setAttribute('data-density', density || 'standard');
 
@@ -217,12 +237,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   updateSettings: async (patch) => {
     if (!isTauriRuntime()) {
       const merged = { ...get().settings, ...patch } as AppSettings;
-      applyVisualTheme(merged.theme, merged.accent, merged.density);
+      applyVisualTheme(merged.theme, merged.accent, merged.density, 'theme' in patch);
       set({ settings: merged });
       return;
     }
     const next = await api.settingsSave(patch);
-    applyVisualTheme(next.theme, next.accent, next.density);
+    applyVisualTheme(next.theme, next.accent, next.density, 'theme' in patch);
     set({ settings: next });
   },
 

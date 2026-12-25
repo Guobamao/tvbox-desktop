@@ -148,8 +148,31 @@ function sanitizeSynopsis(raw?: string): string {
   if (!raw) return '';
   return raw
     .replace(/<[^>]+>/g, ' ')
+    .replace(/【[^】]+】/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function cleanEpisodeLabel(raw?: string): string {
+  if (!raw) return '正片';
+  const s = raw.trim();
+  if (!s) return '正片';
+  const epMatch = s.match(/(?:第\s*(\d+)\s*[集话期]|[Ee][Pp]?\.?\s*(\d{1,4})\b)/);
+  if (epMatch) {
+    const num = epMatch[1] || epMatch[2];
+    return `第${num.padStart(2, '0')}集`;
+  }
+  const cleaned = s
+    .replace(/\[[^\]]*?\b(?:GB|MB|KB|TB|4K|1080P|720P|HDR|BD|WEB|H\.?26[45]|HEVC)[^\]]*?\]/gi, '')
+    .replace(/\b(?:\d{4}|IMAX|BluRay|BD|BDRip|WEB-DL|WEBRip|HDTV|1080p|2160p|720p|x264|x265|HEVC|HDR10?|DV|AAC|DDP\d\.\d|Atmos)\b/gi, '')
+    .replace(/\.(?:mkv|mp4|avi|ts|rmvb|mov)$/i, '')
+    .replace(/[\[\]()（）._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || /原声|正片|国语|粤语|中字|特效|未删减/i.test(cleaned)) {
+    return '正片';
+  }
+  return cleaned.length > 10 ? '正片' : cleaned;
 }
 
 export function HomePage() {
@@ -651,6 +674,83 @@ export function HomePage() {
     );
   }
 
+  // Full-page centered empty state when no home site is selected and no Continue Watching items exist
+  if (!activeSite && continueList.length === 0) {
+    return (
+      <main className="home-empty-viewport page-enter">
+        <div className="home-empty-glow" aria-hidden="true" />
+        <div className="home-empty-card">
+          <div
+            className="w-[52px] h-[52px] mx-auto mb-5 rounded-[16px] flex items-center justify-center"
+            style={{
+              background: 'rgba(59, 130, 246, 0.12)',
+              border: '1px solid rgba(59, 130, 246, 0.24)',
+              color: '#60A5FA',
+            }}
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="3" />
+              <path d="M8 2h8" />
+              <path d="M10.5 9.5l4.5 2.5-4.5 2.5v-5z" />
+            </svg>
+          </div>
+          <h2 className="text-[22px] font-semibold tracking-tight mb-2" style={{ color: 'var(--text-primary)' }}>
+            未选择首页来源
+          </h2>
+          <p className="text-[13.5px] leading-relaxed mb-7" style={{ color: 'var(--text-secondary)' }}>
+            请选择一个已启用站点作为首页片库
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 relative" ref={siteMenuRef}>
+            {enabledSites.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSiteMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[13.5px] font-medium transition-all active:scale-[0.98] cursor-pointer"
+                style={{ boxShadow: '0 6px 18px rgba(59, 130, 246, 0.28)' }}
+              >
+                <span>选择首页来源</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/sources')}
+              className="frosted-btn px-5 py-2.5 rounded-full text-[13.5px] font-medium"
+            >
+              管理影视源
+            </button>
+
+            {siteMenuOpen && enabledSites.length > 0 && (
+              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-3 w-64 max-h-72 overflow-y-auto rounded-2xl surface-glass-strong p-2.5 z-40 text-left">
+                <div className="flex items-center justify-between px-2 py-1 mb-1">
+                  <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    切换首页来源
+                  </span>
+                  <span className="text-[11px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
+                    Esc
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  {enabledSites.map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      onClick={() => void selectHomeSite(s.key)}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-[var(--chip-hover)] cursor-pointer transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <span className="truncate">{s.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="relative z-10 w-full pb-20">
       {/* Apple TV Style Full-Width Immersive Hero Carousel */}
@@ -739,18 +839,22 @@ export function HomePage() {
                       </div>
                     )}
 
-                    {/* Cinematic Left & Bottom Gradient Scrim */}
-                    <div className="hero-fade" />
+                    {/* Dual Stacked Gradient Fade Layers (smooth opacity crossfade on theme switch) */}
+                    <div className="hero-fade hero-fade-dark" />
+                    <div className="hero-fade hero-fade-light" />
 
                     {/* Editorial Foreground Content */}
-                    <div className="absolute inset-0 z-10 flex flex-col justify-end px-10 lg:px-14 pb-12 lg:pb-14 pointer-events-none">
+                    <div className="absolute inset-0 z-10 flex flex-col justify-end px-6 lg:px-12 pb-10 lg:pb-12 pointer-events-none">
                       <div className="max-w-[560px] pointer-events-auto">
                         {/* Meta Row: Score + Year / Type / Quality */}
                         {(score || metaParts.length > 0) && (
                           <div className="flex flex-wrap items-center gap-2.5 mb-3 text-[13px] font-medium text-white/85">
                             {score && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/30 text-amber-200 text-[12px] font-semibold">
-                                ★ {score}
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                                </svg>
+                                <span>{score}</span>
                               </span>
                             )}
                             {metaParts.map((part, i) => (
@@ -776,7 +880,7 @@ export function HomePage() {
                           <button
                             type="button"
                             onClick={() => void launchPlay(item.siteKey, item.vod_id, { historyItem: latestHistory, detail })}
-                            className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-white text-[#0B0D12] hover:bg-white/92 text-[14.5px] font-semibold shadow-[0_10px_28px_-6px_rgba(0,0,0,0.45)] transition-all active:scale-[0.98] cursor-pointer"
+                            className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[14.5px] font-semibold shadow-[0_8px_24px_rgba(59,130,246,0.38)] transition-all active:scale-[0.98] cursor-pointer"
                           >
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                               <path d="M6 4l15 8-15 8V4z" />
@@ -788,7 +892,7 @@ export function HomePage() {
                             onClick={() => openVodDetail(item)}
                             className="inline-flex items-center gap-1.5 px-6 py-3 rounded-full bg-white/14 hover:bg-white/22 text-white text-[14.5px] font-medium backdrop-blur-xl border border-white/18 transition-all active:scale-[0.98] cursor-pointer"
                           >
-                            <span>查看详情</span>
+                            <span>详情</span>
                           </button>
                         </div>
                       </div>
@@ -799,24 +903,57 @@ export function HomePage() {
             </>
           ) : (
             <div
-              className="w-full h-full flex flex-col items-center justify-center text-center px-6 pt-12"
+              className="relative w-full h-full flex flex-col items-center justify-center text-center px-6 pt-12"
               style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E293B 58%, #0B0D12 100%)' }}
             >
-              <h2 className="text-[24px] font-semibold text-white mb-2">
-                {activeSite ? (loadingHome ? `正在加载「${activeSite.name}」...` : '暂无推荐影片') : '未选择首页来源'}
-              </h2>
-              <p className="text-[14px] text-slate-300/80 mb-6">
-                {activeSite ? '可尝试切换其他首页来源或直接搜索影片' : '请选择一个已启用站点作为首页片库'}
-              </p>
-              {!activeSite && enabledSites.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSiteMenuOpen(true)}
-                  className="frosted-btn primary px-6 py-2.5 rounded-full text-[13.5px] font-medium"
-                >
-                  选择首页来源
-                </button>
-              )}
+              <div className="home-hero-empty-fade" aria-hidden="true" />
+              <div className="relative z-10 flex flex-col items-center">
+                <h2 className="text-[24px] font-semibold text-white mb-2">
+                  {activeSite ? (loadingHome ? `正在加载「${activeSite.name}」...` : '暂无推荐影片') : '未选择首页来源'}
+                </h2>
+                <p className="text-[14px] text-slate-300/80 mb-6">
+                  {activeSite ? '可尝试切换其他首页来源或直接搜索影片' : '请选择一个已启用站点作为首页片库'}
+                </p>
+                {!activeSite && (
+                  <div className="flex flex-wrap items-center justify-center gap-3 relative" ref={siteMenuRef}>
+                    {enabledSites.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSiteMenuOpen((v) => !v)}
+                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[13.5px] font-medium transition-all active:scale-[0.98] cursor-pointer"
+                        style={{ boxShadow: '0 6px 18px rgba(59, 130, 246, 0.28)' }}
+                      >
+                        选择首页来源
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate('/sources')}
+                      className="px-5 py-2.5 rounded-full bg-white/14 hover:bg-white/22 text-white text-[13.5px] font-medium backdrop-blur-xl border border-white/18 transition-all cursor-pointer"
+                    >
+                      管理影视源
+                    </button>
+
+                    {siteMenuOpen && enabledSites.length > 0 && (
+                      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2.5 w-64 max-h-60 overflow-y-auto rounded-2xl surface-glass-strong p-2.5 z-40 text-left">
+                        <div className="space-y-0.5">
+                          {enabledSites.map((s) => (
+                            <button
+                              key={s.key}
+                              type="button"
+                              onClick={() => void selectHomeSite(s.key)}
+                              className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-[var(--chip-hover)] cursor-pointer transition-colors"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <span className="truncate">{s.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -839,67 +976,69 @@ export function HomePage() {
             </div>
           )}
 
-          {/* Bottom-Right Subtle Home Site Switcher */}
-          <div className="absolute right-10 lg:right-14 bottom-5 z-20" ref={siteMenuRef}>
-            <button
-              type="button"
-              onClick={() => setSiteMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-white/85 hover:text-white bg-black/38 hover:bg-black/56 backdrop-blur-xl border border-white/14 transition-all cursor-pointer"
-            >
-              <span>{activeSite ? activeSite.name : '选择首页源'}</span>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
+          {/* Bottom-Right Home Site Switcher (hidden when no site selected to avoid duplicating empty-state button) */}
+          {activeSite && (
+            <div className="absolute right-6 lg:right-9 bottom-5 z-20" ref={siteMenuRef}>
+              <button
+                type="button"
+                onClick={() => setSiteMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-white/90 hover:text-white bg-black/38 hover:bg-black/56 backdrop-blur-xl border border-white/14 transition-all cursor-pointer"
+              >
+                <span>来源：{activeSite.name}</span>
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
 
-            {siteMenuOpen && (
-              <div className="absolute right-0 bottom-10 w-64 max-h-72 overflow-y-auto rounded-2xl glass-strong p-2.5 z-40">
-                <div className="flex items-center justify-between px-2 py-1 mb-1">
-                  <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    切换首页来源
-                  </span>
-                  <span className="text-[11px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
-                    Esc
-                  </span>
+              {siteMenuOpen && (
+                <div className="absolute right-0 bottom-10 w-64 max-h-72 overflow-y-auto rounded-2xl surface-glass-strong p-2.5 z-40">
+                  <div className="flex items-center justify-between px-2 py-1 mb-1">
+                    <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      切换首页来源
+                    </span>
+                    <span className="text-[11px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
+                      Esc
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {enabledSites.map((s) => {
+                      const selected = s.key === activeSiteKey;
+                      return (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => void selectHomeSite(s.key)}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-[var(--chip-hover)] cursor-pointer transition-colors"
+                          style={{
+                            color: selected ? 'var(--accent-text)' : 'var(--text-primary)',
+                            background: selected ? 'var(--accent-soft)' : 'transparent',
+                          }}
+                        >
+                          <span className="truncate">{s.name}</span>
+                          {selected && (
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6">
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {enabledSites.length === 0 && (
+                      <div className="px-2.5 py-4 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                        暂无可用站点，请前往「影视源」启用
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-0.5">
-                  {enabledSites.map((s) => {
-                    const selected = s.key === activeSiteKey;
-                    return (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => void selectHomeSite(s.key)}
-                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
-                        style={{
-                          color: selected ? 'var(--accent-text)' : 'var(--text-primary)',
-                          background: selected ? 'var(--accent-soft)' : 'transparent',
-                        }}
-                      >
-                        <span className="truncate">{s.name}</span>
-                        {selected && (
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {enabledSites.length === 0 && (
-                    <div className="px-2.5 py-4 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                      暂无可用站点，请前往「影视源」启用
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       {/* Continue Watching */}
       {continueList.length > 0 && (
-        <section className="px-10 lg:px-14 mt-10">
+        <section className="px-6 lg:px-12 mt-10">
           <div className="flex items-baseline justify-between mb-5">
             <h2 className="text-[21px] font-semibold tracking-tight">继续观看</h2>
             <button
@@ -928,7 +1067,7 @@ export function HomePage() {
 
       {/* Popular Recommendations / Site Library */}
       {activeSite && (
-        <section className="px-10 lg:px-14 mt-12">
+        <section className="px-6 lg:px-12 mt-12">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
             <div className="flex items-baseline gap-3">
               <h2 className="text-[21px] font-semibold tracking-tight">
@@ -1056,13 +1195,15 @@ function ContinueWatchingCard({ group, detail, onPlay }: ContinueWatchingCardPro
 
   const relTime = formatRelativeTime(latest.updatedAt);
 
+  const cleanEp = cleanEpisodeLabel(latest.epName);
+  const cleanNextEp = state.nextEp ? cleanEpisodeLabel(state.nextEp.epName) : '';
   const statusText = hasNextEp
-    ? [`下一集 · ${state.nextEp!.epName}`, relTime].filter(Boolean).join(' · ')
+    ? [`下一集 · ${cleanNextEp}`, relTime].filter(Boolean).join(' · ')
     : isCompletedCard
-      ? [latest.epName, '已看完', relTime].filter(Boolean).join(' · ')
+      ? [cleanEp, '已看完', relTime].filter(Boolean).join(' · ')
       : state.validDuration
-        ? [latest.epName, formatRemainingMinutes(state.remainingSec), relTime].filter(Boolean).join(' · ')
-        : [latest.epName, latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : '', relTime]
+        ? [cleanEp, formatRemainingMinutes(state.remainingSec), relTime].filter(Boolean).join(' · ')
+        : [cleanEp, latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : '', relTime]
             .filter(Boolean)
             .join(' · ');
 

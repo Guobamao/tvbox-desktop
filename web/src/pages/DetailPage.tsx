@@ -52,6 +52,7 @@ function sanitizeText(raw?: string): string {
   if (!raw) return '';
   return raw
     .replace(/<[^>]+>/g, ' ')
+    .replace(/【[^】]+】/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -440,7 +441,8 @@ export function DetailPage() {
           loading="eager"
           className="detail-backdrop-img"
         />
-        <div className="detail-backdrop-scrim" />
+        <div className="detail-backdrop-scrim detail-backdrop-scrim-dark" />
+        <div className="detail-backdrop-scrim detail-backdrop-scrim-light" />
       </div>
 
       {/* Main Content Container */}

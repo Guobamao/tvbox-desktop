@@ -19,6 +19,9 @@ export function TopNav() {
   const navigate = useNavigate();
   const pinned = useAppStore((s) => s.pinned);
   const togglePin = useAppStore((s) => s.togglePin);
+  const theme = useAppStore((s) => s.settings.theme);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const showToast = useAppStore((s) => s.showToast);
   const playerHeader = useAppStore((s) => s.playerHeader);
   const sourcesCount = useAppStore((s) => s.sources.length);
   const [scrolled, setScrolled] = useState(false);
@@ -46,6 +49,22 @@ export function TopNav() {
   const isSearch = location.pathname.startsWith('/search');
   const isSettings = location.pathname.startsWith('/settings');
 
+  const isLightTheme =
+    theme === 'light' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: light)').matches);
+
+  const handleToggleTheme = async () => {
+    const next = isLightTheme ? 'dark' : 'light';
+    try {
+      await updateSettings({ theme: next });
+      showToast(next === 'light' ? '已切换为浅色主题' : '已切换为深色主题');
+    } catch (err) {
+      showToast(`主题切换失败：${String(err)}`);
+    }
+  };
+
   const activeTabIdx = NAV_TABS.findIndex((tab) =>
     tab.path === '/' ? location.pathname === '/' : location.pathname.startsWith(tab.path),
   );
@@ -70,7 +89,7 @@ export function TopNav() {
     const header = headerRef.current;
     if (!scroller || !header) return;
 
-    const SCROLL_RANGE = 140;
+    const SCROLL_RANGE = 120;
     let rafId = 0;
 
     const applyScrollProgress = () => {
@@ -78,7 +97,7 @@ export function TopNav() {
       const y = scroller.scrollTop;
       const progress = Math.min(1, Math.max(0, y / SCROLL_RANGE));
       header.style.setProperty('--nav-scroll', progress.toFixed(3));
-      const nextScrolled = progress >= 0.45;
+      const nextScrolled = y > 24;
       setScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled));
     };
 
@@ -480,6 +499,45 @@ export function TopNav() {
             <circle cx="11" cy="11" r="7.5" />
             <path d="M20 20l-3.5-3.5" />
           </svg>
+        </button>
+
+        <button
+          type="button"
+          title={isLightTheme ? '切换为深色主题' : '切换为浅色主题'}
+          aria-label={isLightTheme ? '切换为深色主题' : '切换为浅色主题'}
+          onClick={() => void handleToggleTheme()}
+          className="player-icon-btn w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--win-btn-hover)] active:scale-90 cursor-pointer"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <span className="theme-icon-stack" aria-hidden="true">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.95"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`theme-icon-layer ${isLightTheme ? 'is-active' : ''}`}
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.95"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`theme-icon-layer ${!isLightTheme ? 'is-active' : ''}`}
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          </span>
         </button>
 
         <button

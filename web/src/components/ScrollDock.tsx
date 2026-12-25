@@ -33,7 +33,7 @@ export function ScrollDock({ subtle = false }: ScrollDockProps) {
           title="回到顶部"
           aria-label="回到顶部"
           onClick={scrollToTop}
-          className={`${subtle ? 'w-8 h-8' : 'w-9 h-9'} rounded-full flex items-center justify-center hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer transition-colors`}
+          className={`${subtle ? 'w-8 h-8' : 'w-9 h-9'} rounded-full flex items-center justify-center hover:bg-[var(--win-btn-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer transition-colors`}
           style={{ color: 'var(--text-primary)' }}
         >
           <svg width={subtle ? 14 : 16} height={subtle ? 14 : 16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -46,7 +46,7 @@ export function ScrollDock({ subtle = false }: ScrollDockProps) {
           title="直达底部"
           aria-label="直达底部"
           onClick={scrollToBottom}
-          className={`${subtle ? 'w-8 h-8' : 'w-9 h-9'} rounded-full flex items-center justify-center hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer transition-colors`}
+          className={`${subtle ? 'w-8 h-8' : 'w-9 h-9'} rounded-full flex items-center justify-center hover:bg-[var(--win-btn-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer transition-colors`}
           style={{ color: 'var(--text-primary)' }}
         >
           <svg width={subtle ? 14 : 16} height={subtle ? 14 : 16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
