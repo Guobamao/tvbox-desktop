@@ -5,11 +5,12 @@ import type { PlayerInfo, ThemeMode, UiDensity } from '@/types';
 import { ACCENT_PALETTE, resolveAccent } from '@/utils/media';
 
 const ANCHORS = [
-  { id: 'set-appearance', label: '外观与主题' },
-  { id: 'set-playback', label: '播放与外部播放器' },
-  { id: 'set-danmaku', label: '弹幕设置' },
-  { id: 'set-cloud', label: '网盘与缓存' },
-  { id: 'set-network', label: '网络与关于' },
+  { id: 'set-appearance', label: '外观' },
+  { id: 'set-playback', label: '播放' },
+  { id: 'set-danmaku', label: '弹幕' },
+  { id: 'set-cloud', label: '网盘缓存' },
+  { id: 'set-network', label: '网络' },
+  { id: 'set-about', label: '关于' },
 ];
 
 const PREVIEW_TEXTS = [
@@ -45,6 +46,25 @@ export function SettingsPage() {
     if (isTauriRuntime()) {
       void api.playerDetect().then(setPlayers).catch(() => {});
     }
+  }, []);
+
+  // Sync active left anchor with scroll container position
+  useEffect(() => {
+    const scroller = document.getElementById('app-scroll-container');
+    if (!scroller) return;
+    const onScroll = () => {
+      const topOffset = scroller.getBoundingClientRect().top + 120;
+      let current = ANCHORS[0].id;
+      for (const a of ANCHORS) {
+        const el = document.getElementById(a.id);
+        if (el && el.getBoundingClientRect().top <= topOffset) {
+          current = a.id;
+        }
+      }
+      setActiveAnchor(current);
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
   }, []);
 
   // Live animated danmaku preview stage
@@ -199,10 +219,10 @@ export function SettingsPage() {
         </div>
 
         <div className="flex flex-col" style={{ gap: 'var(--group-gap)' }}>
-          {/* 1. 外观与主题 */}
+          {/* 1. 外观 */}
           <section id="set-appearance" className="scroll-mt-6">
             <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
-              外观与主题
+              外观
             </h2>
             <div className="settings-card">
               <div className="settings-row">
@@ -278,10 +298,10 @@ export function SettingsPage() {
             </div>
           </section>
 
-          {/* 2. 播放与外部播放器 */}
+          {/* 2. 播放 */}
           <section id="set-playback" className="scroll-mt-6">
             <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
-              播放与外部播放器
+              播放
             </h2>
             <div className="settings-card">
               <div className="settings-row">
@@ -342,20 +362,25 @@ export function SettingsPage() {
                     setPlayers(list);
                     showToast(list.length > 0 ? `已检测到 ${list.map((p) => p.name).join('、')}` : '未检测到本地播放器');
                   }}
-                  className="frosted-btn px-3.5 py-1.5 rounded-[10px] text-[12.5px]"
+                  className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                 >
                   重新探测
                 </button>
               </div>
 
               <div className="settings-row flex-col !items-stretch !gap-2">
-                <div className="text-[14px] font-medium">自定义外部播放器路径（可选）</div>
+                <div>
+                  <div className="text-[14px] font-medium">自定义外部播放器路径</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    留空时自动优先调用已探测到的本地播放器
+                  </div>
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={extCommand}
                     onChange={(e) => setExtCommand(e.target.value)}
-                    placeholder="留空则自动使用探测到的播放器..."
+                    placeholder="例如 C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe"
                     className="cinema-input flex-1 font-mono text-[12px]"
                   />
                   <button
@@ -363,7 +388,7 @@ export function SettingsPage() {
                     onClick={() =>
                       void patchSave({ externalPlayer: { command: extCommand.trim() } }, '已保存外部播放器路径')
                     }
-                    className="frosted-btn px-3.5 py-1.5 rounded-[10px] text-[12.5px]"
+                    className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                   >
                     保存
                   </button>
@@ -372,10 +397,10 @@ export function SettingsPage() {
             </div>
           </section>
 
-          {/* 3. 弹幕设置（无时间偏移） */}
+          {/* 3. 弹幕 */}
           <section id="set-danmaku" className="scroll-mt-6">
             <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
-              弹幕设置
+              弹幕
             </h2>
             <div className="settings-card">
               <div className="settings-row">
@@ -416,7 +441,7 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => void patchSave({ danmaku: { apiBase: dmApiBase.trim() } }, '已保存弹幕 API')}
-                    className="frosted-btn px-3 py-1.5 rounded-[10px] text-[12.5px]"
+                    className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                   >
                     保存
                   </button>
@@ -424,7 +449,7 @@ export function SettingsPage() {
                     type="button"
                     disabled={testingDm}
                     onClick={() => void handleTestDanmaku()}
-                    className="frosted-btn px-3.5 py-1.5 rounded-[10px] text-[12.5px]"
+                    className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                   >
                     {testingDm ? '测试中...' : '测试连通性'}
                   </button>
@@ -535,10 +560,10 @@ export function SettingsPage() {
             </div>
           </section>
 
-          {/* 4. 网盘与缓存 */}
+          {/* 4. 网盘缓存 */}
           <section id="set-cloud" className="scroll-mt-6">
             <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
-              网盘与缓存
+              网盘缓存
             </h2>
             <div className="settings-card">
               <div className="settings-row">
@@ -560,7 +585,7 @@ export function SettingsPage() {
                     onClick={() =>
                       void patchSave({ netdisk: { cacheDirName: cacheDirName.trim() || 'TVBoxDesktop_Cache' } }, '已保存转存目录名')
                     }
-                    className="frosted-btn px-3 py-1.5 rounded-[10px] text-[12.5px]"
+                    className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                   >
                     保存
                   </button>
@@ -630,14 +655,19 @@ export function SettingsPage() {
             </div>
           </section>
 
-          {/* 5. 网络与关于 */}
+          {/* 5. 网络 */}
           <section id="set-network" className="scroll-mt-6">
             <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
-              网络与关于
+              网络
             </h2>
             <div className="settings-card">
               <div className="settings-row">
-                <div className="text-[14px] font-medium">聚合搜索并发数</div>
+                <div>
+                  <div className="text-[14px] font-medium">聚合搜索并发数</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    同时请求的影视源站点数量，过高可能触发部分站点限流
+                  </div>
+                </div>
                 <div className="flex items-center gap-3">
                   <input
                     type="range"
@@ -646,16 +676,21 @@ export function SettingsPage() {
                     step={1}
                     value={settings.concurrency}
                     onChange={(e) => void patchSave({ concurrency: Number(e.target.value) })}
-                    className="cinema-slider w-44 sm:w-52"
+                    className="cinema-slider w-40 sm:w-48"
                   />
-                  <span className="w-12 text-right font-mono text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="w-10 text-right font-mono text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
                     {settings.concurrency}
                   </span>
                 </div>
               </div>
 
               <div className="settings-row">
-                <div className="text-[14px] font-medium">单站请求超时</div>
+                <div>
+                  <div className="text-[14px] font-medium">单站请求超时</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    搜索与解析单个站点时的最长等待秒数
+                  </div>
+                </div>
                 <div className="flex items-center gap-3">
                   <input
                     type="range"
@@ -664,16 +699,21 @@ export function SettingsPage() {
                     step={1}
                     value={settings.timeout}
                     onChange={(e) => void patchSave({ timeout: Number(e.target.value) })}
-                    className="cinema-slider w-44 sm:w-52"
+                    className="cinema-slider w-40 sm:w-48"
                   />
-                  <span className="w-12 text-right font-mono text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="w-10 text-right font-mono text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
                     {settings.timeout}s
                   </span>
                 </div>
               </div>
 
               <div className="settings-row flex-col !items-stretch !gap-2">
-                <div className="text-[14px] font-medium">User-Agent</div>
+                <div>
+                  <div className="text-[14px] font-medium">User-Agent</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    请求影视源与播放流时发送的默认客户端标识
+                  </div>
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -684,13 +724,21 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => void patchSave({ userAgent: userAgent.trim() }, '已保存 User-Agent')}
-                    className="frosted-btn px-3.5 py-1.5 rounded-[10px] text-[12.5px]"
+                    className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                   >
                     保存
                   </button>
                 </div>
               </div>
+            </div>
+          </section>
 
+          {/* 6. 关于 */}
+          <section id="set-about" className="scroll-mt-6">
+            <h2 className="text-[12.5px] font-semibold tracking-wider uppercase px-1.5 mb-2.5" style={{ color: 'var(--text-secondary)' }}>
+              关于
+            </h2>
+            <div className="settings-card">
               <div className="settings-row">
                 <div className="min-w-0 flex-1">
                   <div className="text-[14px] font-medium">便携数据目录</div>
@@ -705,7 +753,7 @@ export function SettingsPage() {
                     await navigator.clipboard.writeText(dir);
                     showToast('已复制便携数据目录路径');
                   }}
-                  className="frosted-btn px-3.5 py-1.5 rounded-[10px] text-[12.5px] shrink-0"
+                  className="frosted-btn h-8 px-3.5 rounded-full text-[12.5px] shrink-0"
                 >
                   复制路径
                 </button>
@@ -723,7 +771,7 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    Rust + Tauri 2 现代影院级桌面影视客户端
+                    Rust + Tauri 2 现代影院级桌面影视客户端 · 所有数据与凭证均保存在本地便携目录
                   </div>
                 </div>
               </div>

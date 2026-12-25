@@ -284,7 +284,13 @@ export function SearchPage() {
 
       {/* Results Grid */}
       <section className="mt-6">
-        {flatVods.length > 0 ? (
+        {searchState.searching && flatVods.length === 0 ? (
+          <div className="poster-grid-6">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="poster-frame animate-pulse" />
+            ))}
+          </div>
+        ) : flatVods.length > 0 ? (
           <div className="poster-grid-6">
             {flatVods.map((vod, idx) => (
               <VodCard
@@ -301,14 +307,30 @@ export function SearchPage() {
           </div>
         ) : (
           !searchState.searching && (
-            <div className="py-24 text-center text-[14px]" style={{ color: 'var(--text-secondary)' }}>
-              {searchState.results.length > 0 ? '未命中相关影片，请更换关键词重试' : '输入关键词，回车并发搜索全部已启用影视源'}
+            <div className="py-20 flex flex-col items-center justify-center text-center">
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
+                style={{ background: 'var(--chip-bg)', color: 'var(--text-muted)' }}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="7.5" />
+                  <path d="M20 20l-3.5-3.5" />
+                </svg>
+              </div>
+              <div className="text-[15px] font-medium mb-1">
+                {searchState.results.length > 0 ? '未找到相关影片' : '聚合搜索全站影视资源'}
+              </div>
+              <p className="text-[13px] max-w-sm" style={{ color: 'var(--text-secondary)' }}>
+                {searchState.results.length > 0
+                  ? '可尝试精简关键词，或前往「影视源」启用更多站点后重试'
+                  : '输入片名、导演或演员后按回车，即可并发检索全部已启用站点'}
+              </p>
             </div>
           )
         )}
       </section>
 
-      <ScrollDock />
+      <ScrollDock subtle />
     </main>
   );
 }

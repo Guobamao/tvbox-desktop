@@ -985,13 +985,15 @@ function ContinueWatchingCard({ group, detail, onPlay }: ContinueWatchingCardPro
 
   const hoverLabel = hasNextEp ? '播放下一集' : isCompletedCard ? '重新观看' : '继续播放';
 
+  const relTime = formatRelativeTime(latest.updatedAt);
+
   const statusText = hasNextEp
-    ? `下一集 · ${state.nextEp!.epName}`
+    ? [`下一集 · ${state.nextEp!.epName}`, relTime].filter(Boolean).join(' · ')
     : isCompletedCard
-      ? `${latest.epName ? `${latest.epName} · ` : ''}已看完`
+      ? [latest.epName, '已看完', relTime].filter(Boolean).join(' · ')
       : state.validDuration
-        ? `${latest.epName ? `${latest.epName} · ` : ''}${formatRemainingMinutes(state.remainingSec)}`
-        : [latest.epName, latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : formatRelativeTime(latest.updatedAt)]
+        ? [latest.epName, formatRemainingMinutes(state.remainingSec), relTime].filter(Boolean).join(' · ')
+        : [latest.epName, latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : '', relTime]
             .filter(Boolean)
             .join(' · ');
 
@@ -1011,6 +1013,7 @@ function ContinueWatchingCard({ group, detail, onPlay }: ContinueWatchingCardPro
       <PosterImage
         src={group.pic || latest.pic}
         alt={group.name}
+        hideFallbackText
         className="continue-art w-full h-full object-cover object-[center_24%]"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/32 to-black/10" />

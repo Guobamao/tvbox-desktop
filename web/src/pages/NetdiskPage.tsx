@@ -73,6 +73,7 @@ export function NetdiskPage() {
   const [checking, setChecking] = useState(false);
   const [extOpen, setExtOpen] = useState(false);
 
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'qr' | 'manual'>('qr');
   const [manualInput, setManualInput] = useState('');
   const [savingManual, setSavingManual] = useState(false);
@@ -81,7 +82,6 @@ export function NetdiskPage() {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [qrStatusText, setQrStatusText] = useState('');
   const [qrLoading, setQrLoading] = useState(false);
-  const [reauthMode, setReauthMode] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -118,6 +118,21 @@ export function NetdiskPage() {
 
   useEffect(() => () => stopQrPolling(), [stopQrPolling]);
 
+  const closeAuthModal = useCallback(() => {
+    stopQrPolling();
+    setAuthModalOpen(false);
+    setManualInput('');
+  }, [stopQrPolling]);
+
+  useEffect(() => {
+    if (!authModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAuthModal();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [authModalOpen, closeAuthModal]);
+
   const supportedAccounts = useMemo(() => accounts.filter((a) => a.supported), [accounts]);
   const reservedAccounts = useMemo(() => accounts.filter((a) => !a.supported), [accounts]);
   const selected = useMemo(
@@ -152,7 +167,7 @@ export function NetdiskPage() {
               if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
               pollTimerRef.current = null;
               setQrSession(null);
-              setReauthMode(false);
+              setAuthModalOpen(false);
               await loadAccounts();
               showToast('网盘登录成功');
             } else if (res.status === 'scanned') {
@@ -176,10 +191,21 @@ export function NetdiskPage() {
     [stopQrPolling, loadAccounts, showToast],
   );
 
+  const openAuthModal = (tab: 'qr' | 'manual') => {
+    if (!selected) return;
+    stopQrPolling();
+    setAuthTab(tab);
+    setManualInput('');
+    setAuthModalOpen(true);
+    if (tab === 'qr') {
+      void startQrFor(selected.provider);
+    }
+  };
+
   const handleSelectDrive = (provider: NetdiskProviderId) => {
     stopQrPolling();
     setSelectedId(provider);
-    setReauthMode(false);
+    setAuthModalOpen(false);
     setAuthTab('qr');
     setManualInput('');
   };
@@ -204,8 +230,7 @@ export function NetdiskPage() {
     setSavingManual(true);
     try {
       await api.netdiskSetManual(selected.provider, cred);
-      setManualInput('');
-      setReauthMode(false);
+      closeAuthModal();
       await loadAccounts();
       showToast(`${selected.name} 凭证校验并保存成功`);
     } catch (err) {
@@ -224,7 +249,7 @@ export function NetdiskPage() {
       onConfirm: async () => {
         const list = await api.netdiskLogout(acc.provider);
         setAccounts(list);
-        setReauthMode(false);
+        closeAuthModal();
         showToast(`已注销 ${acc.name}`);
       },
     });
@@ -288,10 +313,10 @@ export function NetdiskPage() {
   const expiredCount = supportedAccounts.filter((a) => a.expired).length;
   const totalCacheFiles = supportedAccounts.reduce((s, a) => s + a.cacheFileCount, 0);
 
-  const showAuthPanel = selected && (!selected.loggedIn || selected.expired || reauthMode);
+  const isSelectedOnline = Boolean(selected && selected.loggedIn && !selected.expired);
 
   return (
-    <main className="relative z-10 max-w-[1260px] mx-auto px-6 sm:px-8 pt-8 pb-24">
+    <main className="relative z-10 max-w-[1440px] mx-auto px-6 sm:px-10 pt-8 pb-24">
       <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
         <div>
           <h1 className="text-[28px] sm:text-[30px] font-bold tracking-tight">网盘账号</h1>
@@ -344,7 +369,7 @@ export function NetdiskPage() {
       </section>
 
       {/* Panoramic Telemetry Strip (Solid Surface) */}
-      <section className="surface-solid rounded-[16px] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x mb-5">
+      <section className="surface-solid rounded-[16px] grid grid-cols-1 md:grid-cols-3 mb-5">
         <div className="px-5 py-3.5">
           <div className="text-[11.5px] mb-1" style={{ color: 'var(--text-muted)' }}>
             账号状态
@@ -362,7 +387,10 @@ export function NetdiskPage() {
             )}
           </div>
         </div>
-        <div className="px-5 py-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="px-5 py-3.5 border-t md:border-t-0 md:border-l"
+          style={{ borderColor: 'var(--divider)' }}
+        >
           <div className="text-[11.5px] mb-1" style={{ color: 'var(--text-muted)' }}>
             已就绪 4K 原画通道
           </div>
@@ -370,7 +398,10 @@ export function NetdiskPage() {
             {onlineList.map((d) => d.name).join(' / ') || '尚未登录网盘'}
           </div>
         </div>
-        <div className="px-5 py-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="px-5 py-3.5 border-t md:border-t-0 md:border-l"
+          style={{ borderColor: 'var(--divider)' }}
+        >
           <div className="text-[11.5px] mb-1" style={{ color: 'var(--text-muted)' }}>
             防爆盘临时转存池
           </div>
@@ -478,7 +509,7 @@ export function NetdiskPage() {
 
         {/* Right Workbench Detail (Solid Surface) */}
         <div className="lg:col-span-8 surface-solid rounded-[16px] p-6 sm:p-7 min-h-[480px] flex flex-col justify-between">
-          {selected && !showAuthPanel ? (
+          {selected && isSelectedOnline ? (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-4 pb-5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                 <div className="flex items-center gap-4">
@@ -525,10 +556,7 @@ export function NetdiskPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setReauthMode(true);
-                      setAuthTab('qr');
-                    }}
+                    onClick={() => openAuthModal('qr')}
                     className="frosted-btn px-3.5 py-1.5 rounded-full text-[12.5px]"
                   >
                     重新授权
@@ -621,113 +649,33 @@ export function NetdiskPage() {
                       <StatusPill acc={selected} />
                     </div>
                     <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-                      {selected.expired ? '登录凭证已过期，请扫码或手动更新' : '扫码或手动配置凭证即可启用 4K 原画直连'}
+                      {selected.expired ? '登录凭证已过期，请扫码或手动更新授权' : '登录后即可启用 4K 原画直连与防爆盘临时转存'}
                     </p>
                   </div>
                 </div>
-                {reauthMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopQrPolling();
-                      setReauthMode(false);
-                    }}
-                    className="frosted-btn px-3.5 py-1.5 rounded-full text-[12.5px]"
-                  >
-                    返回详情
-                  </button>
-                )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center my-auto py-7">
-                <div className="md:col-span-6 space-y-5">
-                  <div className="seg-control">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab('qr');
-                      }}
-                      className={`seg-btn ${authTab === 'qr' ? 'active' : ''}`}
-                    >
-                      扫码登录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        stopQrPolling();
-                        setAuthTab('manual');
-                      }}
-                      className={`seg-btn ${authTab === 'manual' ? 'active' : ''}`}
-                    >
-                      手动配置
-                    </button>
-                  </div>
-                  <div className="space-y-2.5 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-                    <div>· 4K 原画直连与按需单集转存</div>
-                    <div>· 防爆盘 FIFO 限额与退出自动回收</div>
-                    <div>· 凭证仅存本机便携目录，不回传明文</div>
-                  </div>
+              <div className="my-auto py-8 flex flex-col items-start max-w-md">
+                <div className="space-y-2.5 text-[13.5px] mb-7" style={{ color: 'var(--text-secondary)' }}>
+                  <div>· 4K 原画直连与按需单集转存，避免整部剧占满网盘空间</div>
+                  <div>· 防爆盘 FIFO 自动限额与退出软件自动回收缓存</div>
+                  <div>· 授权凭证仅保存在本地便携目录，不上传外部服务器</div>
                 </div>
-
-                <div className="md:col-span-6 flex flex-col items-center">
-                  {authTab === 'qr' ? (
-                    <>
-                      <div className="relative w-[220px] h-[220px] rounded-[16px] bg-white p-3 shadow-2xl flex items-center justify-center overflow-hidden">
-                        {qrDataUrl ? (
-                          <>
-                            <img src={qrDataUrl} alt="扫码登录二维码" className="w-full h-full object-contain" />
-                            {qrSession && <div className="qr-scan-line" />}
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={qrLoading}
-                            onClick={() => void startQrFor(selected.provider)}
-                            className="frosted-btn primary px-5 py-2.5 rounded-full text-[13px] font-medium"
-                          >
-                            {qrLoading ? '获取中...' : '获取登录二维码'}
-                          </button>
-                        )}
-                      </div>
-                      <p className="mt-4 text-[13px] font-medium text-center">
-                        {qrStatusText || `点击上方按钮生成 ${APP_NAMES[selected.provider]} 二维码`}
-                      </p>
-                      {qrDataUrl && (
-                        <button
-                          type="button"
-                          disabled={qrLoading}
-                          onClick={() => void startQrFor(selected.provider)}
-                          className="mt-2.5 frosted-btn px-4 py-1.5 rounded-full text-[12px]"
-                        >
-                          刷新二维码
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <div className="w-full max-w-[320px] p-4 rounded-2xl" style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}>
-                      <label className="block text-[12px] mb-2" style={{ color: 'var(--text-secondary)' }}>
-                        {MANUAL_HINTS[selected.provider]}
-                      </label>
-                      <input
-                        type="password"
-                        value={manualInput}
-                        onChange={(e) => setManualInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleSaveManual();
-                        }}
-                        placeholder="粘贴凭证（掩码保护）..."
-                        className="cinema-input w-full mb-3.5"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingManual}
-                        onClick={() => void handleSaveManual()}
-                        className="frosted-btn primary w-full py-2 rounded-full text-[13px] font-medium"
-                      >
-                        {savingManual ? '校验保存中...' : '校验并保存'}
-                      </button>
-                    </div>
-                  )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('qr')}
+                    className="frosted-btn primary px-6 py-2.5 rounded-full text-[13.5px] font-medium"
+                  >
+                    {selected.expired ? '重新扫码登录' : '扫码登录'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('manual')}
+                    className="frosted-btn px-5 py-2.5 rounded-full text-[13.5px] font-medium"
+                  >
+                    手动配置凭证
+                  </button>
                 </div>
               </div>
             </div>
@@ -738,6 +686,146 @@ export function NetdiskPage() {
           )}
         </div>
       </section>
+
+      {/* Independent QR / Manual Auth Modal (Strong Glass) */}
+      {authModalOpen && selected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="netdisk-auth-modal-title"
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeAuthModal();
+          }}
+        >
+          <div className="w-full max-w-[440px] modal-panel surface-glass-strong p-6 relative">
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={closeAuthModal}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-[15px]"
+                style={{
+                  background: `${BRAND_COLORS[selected.provider]}22`,
+                  color: BRAND_COLORS[selected.provider],
+                }}
+              >
+                {selected.name.slice(0, 1)}
+              </div>
+              <div>
+                <h3 id="netdisk-auth-modal-title" className="text-[16.5px] font-semibold">
+                  {isSelectedOnline ? `重新授权 ${selected.name}` : `登录 ${selected.name}`}
+                </h3>
+                <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                  凭证仅保存在本地便携目录，不会上传外部服务器
+                </p>
+              </div>
+            </div>
+
+            <div className="seg-control mb-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('qr');
+                  void startQrFor(selected.provider);
+                }}
+                className={`seg-btn ${authTab === 'qr' ? 'active' : ''}`}
+              >
+                扫码登录
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopQrPolling();
+                  setAuthTab('manual');
+                }}
+                className={`seg-btn ${authTab === 'manual' ? 'active' : ''}`}
+              >
+                手动配置
+              </button>
+            </div>
+
+            {authTab === 'qr' ? (
+              <div className="flex flex-col items-center py-2">
+                <div className="relative w-[220px] h-[220px] rounded-[16px] bg-white p-3 shadow-xl flex items-center justify-center overflow-hidden">
+                  {qrDataUrl ? (
+                    <>
+                      <img src={qrDataUrl} alt="扫码登录二维码" className="w-full h-full object-contain" />
+                      {qrSession && <div className="qr-scan-line" />}
+                    </>
+                  ) : (
+                    <div className="text-[12.5px] text-slate-500">
+                      {qrLoading ? '正在获取二维码...' : '点击下方按钮获取二维码'}
+                    </div>
+                  )}
+                </div>
+                <p className="mt-4 text-[13px] font-medium text-center">
+                  {qrStatusText || `使用 ${APP_NAMES[selected.provider]} 扫描上方二维码`}
+                </p>
+                <div className="mt-4 flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={qrLoading}
+                    onClick={() => void startQrFor(selected.provider)}
+                    className="frosted-btn px-4 py-1.5 rounded-full text-[12.5px]"
+                  >
+                    {qrLoading ? '刷新中...' : '刷新二维码'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeAuthModal}
+                    className="frosted-btn px-4 py-1.5 rounded-full text-[12.5px]"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[12.5px] mb-2" style={{ color: 'var(--text-secondary)' }}>
+                  {MANUAL_HINTS[selected.provider]}
+                </label>
+                <input
+                  type="password"
+                  value={manualInput}
+                  onChange={(e) => setManualInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !savingManual) void handleSaveManual();
+                  }}
+                  placeholder="粘贴访问凭证（掩码保护）..."
+                  className="cinema-input w-full mb-5"
+                />
+                <div className="flex justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={closeAuthModal}
+                    className="frosted-btn px-4 py-2 rounded-full text-[13px]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingManual}
+                    onClick={() => void handleSaveManual()}
+                    className="frosted-btn primary px-5 py-2 rounded-full text-[13px] font-medium"
+                  >
+                    {savingManual ? '校验保存中...' : '校验并保存'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </main>
   );
 }

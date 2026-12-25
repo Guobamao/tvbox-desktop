@@ -1,19 +1,65 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, isTauriRuntime } from '@/api/tauri';
 import { AddSourceModal } from '@/components/AddSourceModal';
 import { ScrollDock } from '@/components/ScrollDock';
 import { SearchInput } from '@/components/SearchInput';
 import { useAppStore } from '@/store/appStore';
-import type { Site, SourcePresetInfo, TestResult } from '@/types';
+import type { ConfigSource, Site, SourcePresetInfo, TestResult } from '@/types';
+import { formatRelativeTime } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
 
 function siteTypeLabel(site: Site): string {
-  if (site.unsupported) return `暂不支持`;
+  if (site.unsupported) return '暂不支持';
   if (site.type === 3 || site.type === 4) return 'CMS API';
   if (site.type === 1) return 'HTML 规则';
   if (site.type === 'netdisk_spider') return '网盘蜘蛛';
   if (site.type === 't4') return 'T4 远程';
   return String(site.type);
+}
+
+function SourceStatusBadge({ src, syncing }: { src: ConfigSource; syncing: boolean }) {
+  if (syncing) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+        style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+      >
+        <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--accent)' }} />
+        同步中
+      </span>
+    );
+  }
+  if (src.error) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+        style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#F87171' }}
+      >
+        <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+        同步失败
+      </span>
+    );
+  }
+  if (src.lastSync > 0) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+        style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#34D399' }}
+      >
+        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+        已连接
+      </span>
+    );
+  }
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+      style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
+    >
+      <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+      待同步
+    </span>
+  );
 }
 
 export function SourcesPage() {
@@ -30,20 +76,25 @@ export function SourcesPage() {
 
   const [query, setQuery] = useState('');
   const [syncingAll, setSyncingAll] = useState(false);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [testingKey, setTestingKey] = useState<string | null>(null);
   const [testingMap, setTestingMap] = useState<Record<string, TestResult>>({});
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
 
-  const [addOpen, setAddOpen] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newUrl, setNewUrl] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingSource, setEditingSource] = useState<ConfigSource | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formUrl, setFormUrl] = useState('');
+  const [savingSource, setSavingSource] = useState(false);
   const [presets, setPresets] = useState<SourcePresetInfo[]>([]);
 
+  const importInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
-    if (addOpen && isTauriRuntime()) {
+    if (modalOpen && !editingSource && isTauriRuntime()) {
       void api.presetsList().then(setPresets).catch(() => {});
     }
-  }, [addOpen]);
+  }, [modalOpen, editingSource]);
 
   const homeSiteKey = settings.homeSites[0] || '';
   const q = query.trim().toLowerCase();
@@ -58,7 +109,24 @@ export function SourcesPage() {
     );
   }, [sites, q]);
 
-  const enabledCount = useMemo(() => sites.filter((s) => s.enabled && !s.unsupported).length, [sites]);
+  const enabledCount = useMemo(
+    () => sites.filter((s) => s.enabled && !s.unsupported).length,
+    [sites],
+  );
+
+  const openAddModal = () => {
+    setEditingSource(null);
+    setFormName('');
+    setFormUrl('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (src: ConfigSource) => {
+    setEditingSource(src);
+    setFormName(src.name);
+    setFormUrl(src.url);
+    setModalOpen(true);
+  };
 
   const handleSyncAll = async () => {
     setSyncingAll(true);
@@ -74,19 +142,21 @@ export function SourcesPage() {
   };
 
   const handleSyncOne = async (id: string, name: string) => {
+    setSyncingId(id);
     try {
-      showToast(`正在同步「${name}」...`);
       await api.sourcesSync(id);
       await refreshSourcesAndSites();
       showToast(`已同步「${name}」`);
     } catch (err) {
       showToast(`同步失败：${String(err)}`);
+    } finally {
+      setSyncingId(null);
     }
   };
 
   const handleRemoveSource = (id: string, name: string) => {
     openConfirm({
-      title: `删除订阅源`,
+      title: '删除订阅源',
       desc: `确定删除订阅源「${name}」及其下属站点吗？`,
       confirmLabel: '删除',
       danger: true,
@@ -98,37 +168,92 @@ export function SourcesPage() {
     });
   };
 
-  const handleAddSource = async () => {
-    const url = newUrl.trim();
+  const handleSaveSource = async () => {
+    const url = formUrl.trim();
     if (!url) return showToast('请输入订阅链接');
-    setAdding(true);
+    setSavingSource(true);
     try {
-      const added = await api.sourcesAdd(url, newName.trim() || undefined);
-      await api.sourcesSync(added.id);
-      await refreshSourcesAndSites();
-      setAddOpen(false);
-      setNewName('');
-      setNewUrl('');
-      showToast(`已添加并同步「${added.name}」`);
+      if (editingSource) {
+        await api.sourcesUpdate(editingSource.id, {
+          name: formName.trim() || editingSource.name,
+          url,
+        });
+        await api.sourcesSync(editingSource.id);
+        await refreshSourcesAndSites();
+        setModalOpen(false);
+        showToast(`已更新并同步「${formName.trim() || editingSource.name}」`);
+      } else {
+        const added = await api.sourcesAdd(url, formName.trim() || undefined);
+        await api.sourcesSync(added.id);
+        await refreshSourcesAndSites();
+        setModalOpen(false);
+        setFormName('');
+        setFormUrl('');
+        showToast(`已添加并同步「${added.name}」`);
+      }
     } catch (err) {
-      showToast(`添加失败：${String(err)}`);
+      showToast(`${editingSource ? '更新' : '添加'}失败：${String(err)}`);
     } finally {
-      setAdding(false);
+      setSavingSource(false);
     }
   };
 
   const handleAddPreset = async (presetId: string) => {
-    setAdding(true);
+    setSavingSource(true);
     try {
       const added = await api.presetsAdd(presetId);
       await api.sourcesSync(added.id);
       await refreshSourcesAndSites();
-      setAddOpen(false);
+      setModalOpen(false);
       showToast(`已导入模板「${added.name}」`);
     } catch (err) {
       showToast(`导入失败：${String(err)}`);
     } finally {
-      setAdding(false);
+      setSavingSource(false);
+    }
+  };
+
+  const handleExportSources = () => {
+    if (sources.length === 0) return showToast('暂无可导出的订阅源');
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      sources: sources.map((s) => ({ name: s.name, url: s.url, kind: s.kind })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tvbox-sources-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`已导出 ${sources.length} 个订阅源配置`);
+  };
+
+  const handleImportSourcesFile = async (file: File) => {
+    try {
+      const raw = JSON.parse(await file.text()) as
+        | { sources?: Array<{ name?: string; url?: string }> }
+        | Array<{ name?: string; url?: string }>;
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.sources) ? raw.sources : [];
+      const valid = list.filter((item) => typeof item?.url === 'string' && item.url.trim().length > 0);
+      if (valid.length === 0) {
+        showToast('文件中未找到有效的订阅源链接');
+        return;
+      }
+      const existingUrls = new Set(sources.map((s) => s.url.trim()));
+      let imported = 0;
+      for (const item of valid) {
+        const u = item.url!.trim();
+        if (existingUrls.has(u)) continue;
+        const added = await api.sourcesAdd(u, item.name?.trim() || undefined);
+        await api.sourcesSync(added.id).catch(() => {});
+        existingUrls.add(u);
+        imported++;
+      }
+      await refreshSourcesAndSites();
+      showToast(imported > 0 ? `已导入并同步 ${imported} 个新订阅源` : '文件中订阅源均已存在');
+    } catch (err) {
+      showToast(`导入失败：${String(err)}`);
     }
   };
 
@@ -166,9 +291,14 @@ export function SourcesPage() {
   };
 
   const handleTestOne = async (key: string) => {
-    const res = await api.sitesTest(key);
-    setTestingMap((prev) => ({ ...prev, [key]: res }));
-    return res;
+    setTestingKey(key);
+    try {
+      const res = await api.sitesTest(key);
+      setTestingMap((prev) => ({ ...prev, [key]: res }));
+      return res;
+    } finally {
+      setTestingKey((cur) => (cur === key ? null : cur));
+    }
   };
 
   // Controlled 4-way concurrent batch test with live progress
@@ -182,7 +312,8 @@ export function SourcesPage() {
       while (idx < targets.length) {
         const cur = targets[idx++];
         try {
-          await handleTestOne(cur.key);
+          const res = await api.sitesTest(cur.key);
+          setTestingMap((prev) => ({ ...prev, [cur.key]: res }));
         } catch {
           // ignore individual failure
         }
@@ -201,48 +332,51 @@ export function SourcesPage() {
   };
 
   return (
-    <main className="relative z-10 max-w-[1180px] mx-auto px-6 sm:px-10 pt-8 pb-24">
+    <main className="relative z-10 max-w-[1440px] mx-auto px-6 sm:px-10 pt-8 pb-24">
       <section className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <h1 className="text-[28px] sm:text-[30px] font-bold tracking-tight">影视源管理</h1>
           <p className="mt-1 text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
-            多订阅源同步、站点连通性测速与首页来源设置
+            多订阅源管理、站点连通性测速与首页来源设置
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={syncingAll}
             onClick={() => void handleSyncAll()}
-            className="frosted-btn px-4 py-2 rounded-full text-[13px] font-medium"
+            className="frosted-btn px-3.5 py-2 rounded-full text-[13px] font-medium"
           >
             {syncingAll ? '同步中...' : '同步全部'}
           </button>
           <button
             type="button"
-            disabled={!!batchProgress}
-            onClick={() => void handleBatchTest()}
-            className="frosted-btn px-4 py-2 rounded-full text-[13px] font-medium"
-          >
-            {batchProgress ? `测速中 ${batchProgress.done}/${batchProgress.total}` : '批量测速'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleEnableAll()}
+            onClick={handleExportSources}
             className="frosted-btn px-3.5 py-2 rounded-full text-[13px] font-medium"
           >
-            全部启用
+            导出
           </button>
           <button
             type="button"
-            onClick={handleDisableAll}
-            className="frosted-btn danger px-3.5 py-2 rounded-full text-[13px] font-medium"
+            onClick={() => importInputRef.current?.click()}
+            className="frosted-btn px-3.5 py-2 rounded-full text-[13px] font-medium"
           >
-            全部禁用
+            导入
           </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportSourcesFile(f);
+              e.target.value = '';
+            }}
+          />
           <button
             type="button"
-            onClick={() => setAddOpen(true)}
+            onClick={openAddModal}
             className="frosted-btn primary px-4 py-2 rounded-full text-[13px] font-medium"
           >
             添加订阅源
@@ -251,67 +385,96 @@ export function SourcesPage() {
       </section>
 
       {/* Subscriptions Panel (Solid Surface) */}
-      <section className="surface-solid rounded-[16px] p-5 mb-6">
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <span className="text-[12.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-            已配置订阅源 ({sources.length})
+      <section className="surface-solid rounded-[16px] p-5 mb-7">
+        <div className="flex items-center justify-between gap-3 mb-3.5">
+          <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+            订阅源列表 ({sources.length})
           </span>
           <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
             总计 {sites.length} 个站点 · 已启用 {enabledCount} 个
           </span>
         </div>
         {sources.length > 0 ? (
-          <div className="space-y-2">
-            {sources.map((src) => (
-              <div
-                key={src.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl"
-                style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13.5px] font-semibold truncate">{src.name}</span>
-                    <span
-                      className="px-2 py-0.5 rounded-full text-[11px]"
-                      style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
-                    >
-                      {src.siteCount} 站点
-                    </span>
+          <div className="space-y-2.5">
+            {sources.map((src) => {
+              const isSyncing = syncingAll || syncingId === src.id;
+              return (
+                <div
+                  key={src.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl"
+                  style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[14px] font-semibold truncate">{src.name}</span>
+                      <SourceStatusBadge src={src} syncing={isSyncing} />
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[11px]"
+                        style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
+                      >
+                        {src.siteCount} 站点
+                      </span>
+                      {src.lastSync > 0 && (
+                        <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                          更新于 {formatRelativeTime(src.lastSync)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11.5px] font-mono truncate mt-1" style={{ color: 'var(--text-muted)' }}>
+                      {src.url}
+                    </div>
                     {src.error && (
-                      <span className="text-[11.5px] text-red-400 truncate max-w-xs">{src.error}</span>
+                      <div className="text-[11.5px] text-red-400 mt-1 truncate">
+                        错误：{src.error}
+                      </div>
                     )}
                   </div>
-                  <div className="text-[11.5px] font-mono truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                    {src.url}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={() => void handleSyncOne(src.id, src.name)}
+                      className="frosted-btn px-3 py-1 rounded-full text-[12px]"
+                    >
+                      {isSyncing ? '同步中...' : '同步'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(src)}
+                      className="frosted-btn px-3 py-1 rounded-full text-[12px]"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSource(src.id, src.name)}
+                      className="frosted-btn danger px-3 py-1 rounded-full text-[12px]"
+                    >
+                      删除
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleSyncOne(src.id, src.name)}
-                    className="frosted-btn px-3 py-1 rounded-full text-[12px]"
-                  >
-                    同步
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSource(src.id, src.name)}
-                    className="frosted-btn danger px-3 py-1 rounded-full text-[12px]"
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
-          <div className="py-6 text-center text-[13px]" style={{ color: 'var(--text-muted)' }}>
-            尚未添加任何订阅源，请点击右上角「添加订阅源」
+          <div className="py-8 text-center">
+            <div className="text-[13.5px] font-medium mb-1">尚未添加任何订阅源</div>
+            <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-muted)' }}>
+              点击右上角「添加订阅源」或导入已有备份文件
+            </p>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="frosted-btn primary px-4 py-1.5 rounded-full text-[12.5px] font-medium"
+            >
+              添加订阅源
+            </button>
           </div>
         )}
       </section>
 
-      {/* Site Filter Bar */}
+      {/* Site Filter & Batch Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <SearchInput
           value={query}
@@ -319,24 +482,49 @@ export function SourcesPage() {
           placeholder="搜索站点名称、来源或协议..."
           className="w-64 sm:w-80"
         />
-        <div className="text-[12.5px] font-mono" style={{ color: 'var(--text-secondary)' }}>
-          {batchProgress
-            ? `正在并发测速 ${batchProgress.done} / ${batchProgress.total}...`
-            : `显示 ${visibleSites.length} / ${sites.length} 个站点`}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-mono mr-1" style={{ color: 'var(--text-muted)' }}>
+            {batchProgress
+              ? `测速 ${batchProgress.done}/${batchProgress.total}`
+              : `${visibleSites.length}/${sites.length} 站点`}
+          </span>
+          <button
+            type="button"
+            disabled={!!batchProgress}
+            onClick={() => void handleBatchTest()}
+            className="frosted-btn px-3 py-1.5 rounded-full text-[12px] font-medium"
+          >
+            {batchProgress ? `测速中 ${batchProgress.done}/${batchProgress.total}` : '批量测速'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleEnableAll()}
+            className="frosted-btn px-3 py-1.5 rounded-full text-[12px] font-medium"
+          >
+            全部启用
+          </button>
+          <button
+            type="button"
+            onClick={handleDisableAll}
+            className="frosted-btn danger px-3 py-1.5 rounded-full text-[12px] font-medium"
+          >
+            全部禁用
+          </button>
         </div>
       </div>
 
-      {/* Site List */}
+      {/* Site List (Solid Surface) */}
       <div className="settings-card">
         {visibleSites.length > 0 ? (
           visibleSites.map((site) => {
             const testRes = testingMap[site.key];
+            const isTesting = testingKey === site.key;
             const isHome = site.key === homeSiteKey;
             return (
               <div key={site.key} className="settings-row">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14.5px] font-medium truncate">{site.name}</span>
+                    <span className="text-[14px] font-medium truncate">{site.name}</span>
                     <span
                       className="px-2 py-0.5 rounded-md text-[11px]"
                       style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
@@ -355,13 +543,17 @@ export function SourcesPage() {
                   <div className="text-[12px] mt-0.5 flex flex-wrap items-center gap-2" style={{ color: 'var(--text-muted)' }}>
                     <span>{site.sourceName}</span>
                     {site.unsupported && <span className="text-amber-400">· {site.unsupported}</span>}
-                    {testRes && (
-                      <span
-                        className="font-mono"
-                        style={{ color: testRes.ok ? '#34D399' : '#F87171' }}
-                      >
-                        · {testRes.ok ? `连通 ${testRes.ms}ms` : testRes.message}
-                      </span>
+                    {isTesting ? (
+                      <span style={{ color: 'var(--accent-text)' }}>· 正在检测连通性...</span>
+                    ) : (
+                      testRes && (
+                        <span
+                          className="font-mono"
+                          style={{ color: testRes.ok ? '#34D399' : '#F87171' }}
+                        >
+                          · {testRes.ok ? `连通 ${testRes.ms}ms` : testRes.message}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
@@ -370,10 +562,11 @@ export function SourcesPage() {
                   {!site.unsupported && (
                     <button
                       type="button"
+                      disabled={isTesting}
                       onClick={() => void handleTestOne(site.key)}
                       className="frosted-btn px-2.5 py-1 rounded-full text-[12px]"
                     >
-                      测速
+                      {isTesting ? '检测中' : '测速'}
                     </button>
                   )}
                   {!isHome && site.enabled && !site.unsupported && (
@@ -407,19 +600,20 @@ export function SourcesPage() {
       </div>
 
       <AddSourceModal
-        open={addOpen}
-        name={newName}
-        url={newUrl}
-        busy={adding}
+        open={modalOpen}
+        mode={editingSource ? 'edit' : 'add'}
+        name={formName}
+        url={formUrl}
+        busy={savingSource}
         presets={presets}
-        onNameChange={setNewName}
-        onUrlChange={setNewUrl}
+        onNameChange={setFormName}
+        onUrlChange={setFormUrl}
         onSelectPreset={(id) => void handleAddPreset(id)}
-        onClose={() => setAddOpen(false)}
-        onConfirm={() => void handleAddSource()}
+        onClose={() => setModalOpen(false)}
+        onConfirm={() => void handleSaveSource()}
       />
 
-      <ScrollDock />
+      <ScrollDock subtle />
     </main>
   );
 }

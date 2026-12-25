@@ -3,6 +3,7 @@ import type { SourcePresetInfo } from '@/types';
 
 interface AddSourceModalProps {
   open: boolean;
+  mode?: 'add' | 'edit';
   name: string;
   url: string;
   busy: boolean;
@@ -16,6 +17,7 @@ interface AddSourceModalProps {
 
 export function AddSourceModal({
   open,
+  mode = 'add',
   name,
   url,
   busy,
@@ -49,10 +51,12 @@ export function AddSourceModal({
     >
       <div className="w-full max-w-[460px] modal-panel surface-glass-strong p-6">
         <h3 id="add-source-modal-title" className="text-[17px] font-semibold mb-1.5">
-          添加订阅源
+          {mode === 'edit' ? '编辑订阅源' : '添加订阅源'}
         </h3>
         <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-secondary)' }}>
-          支持标准 TVBox JSON 订阅链接或本地配置文件路径
+          {mode === 'edit'
+            ? '修改订阅源名称或链接后将自动重新同步站点列表'
+            : '支持标准 TVBox JSON 订阅链接或本地配置文件路径'}
         </p>
         <input
           type="text"
@@ -72,7 +76,7 @@ export function AddSourceModal({
           className="cinema-input w-full font-mono text-[12.5px] mb-4"
         />
 
-        {presets.length > 0 && onSelectPreset && (
+        {mode === 'add' && presets.length > 0 && onSelectPreset && (
           <div className="mb-5">
             <div className="text-[11.5px] mb-2" style={{ color: 'var(--text-muted)' }}>
               或一键导入内置模板
