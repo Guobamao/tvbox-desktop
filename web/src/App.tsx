@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { Toast } from '@/components/Toast';
 import { TopNav } from '@/components/TopNav';
-import { DetailPage } from '@/pages/DetailPage';
 import { HomePage } from '@/pages/HomePage';
-import { LibraryPage } from '@/pages/LibraryPage';
-import { NetdiskPage } from '@/pages/NetdiskPage';
-import { PlayerPage } from '@/pages/PlayerPage';
-import { SearchPage } from '@/pages/SearchPage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { SourcesPage } from '@/pages/SourcesPage';
 import { applyVisualTheme, useAppStore } from '@/store/appStore';
 import type { VodDetail } from '@/types';
+
+const DetailPage = lazy(() => import('@/pages/DetailPage').then((m) => ({ default: m.DetailPage })));
+const LibraryPage = lazy(() => import('@/pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const NetdiskPage = lazy(() => import('@/pages/NetdiskPage').then((m) => ({ default: m.NetdiskPage })));
+const PlayerPage = lazy(() => import('@/pages/PlayerPage').then((m) => ({ default: m.PlayerPage })));
+const SearchPage = lazy(() => import('@/pages/SearchPage').then((m) => ({ default: m.SearchPage })));
+const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const SourcesPage = lazy(() => import('@/pages/SourcesPage').then((m) => ({ default: m.SourcesPage })));
 
 interface ActivePlayerTarget {
   siteKey: string;
@@ -116,26 +117,28 @@ function AppShell() {
           id="app-scroll-container"
           className={`app-scroll-main ${isImmersive ? 'immersive' : ''} ${isHome ? 'home-scroll-hidden' : ''} ${isPlayerVisible ? 'no-scroll' : ''}`}
         >
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/detail/:siteKey/:vodId" element={<DetailPage />} />
-            <Route path="/player/:siteKey/:vodId" element={null} />
-            <Route path="/library" element={<LibraryPage />} />
-            <Route path="/sources" element={<SourcesPage />} />
-            <Route path="/netdisk" element={<NetdiskPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Routes>
-          {activePlayer && (
-            <PlayerPage
-              siteKey={activePlayer.siteKey}
-              vodId={activePlayer.vodId}
-              lineIndex={activePlayer.line}
-              epIndex={activePlayer.ep}
-              initialDetail={activePlayer.detail}
-              visible={isPlayerVisible}
-            />
-          )}
+          <Suspense fallback={null}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/detail/:siteKey/:vodId" element={<DetailPage />} />
+              <Route path="/player/:siteKey/:vodId" element={null} />
+              <Route path="/library" element={<LibraryPage />} />
+              <Route path="/sources" element={<SourcesPage />} />
+              <Route path="/netdisk" element={<NetdiskPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Routes>
+            {activePlayer && (
+              <PlayerPage
+                siteKey={activePlayer.siteKey}
+                vodId={activePlayer.vodId}
+                lineIndex={activePlayer.line}
+                epIndex={activePlayer.ep}
+                initialDetail={activePlayer.detail}
+                visible={isPlayerVisible}
+              />
+            )}
+          </Suspense>
         </div>
       </div>
       <ConfirmModal />
