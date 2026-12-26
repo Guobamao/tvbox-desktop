@@ -132,6 +132,7 @@ export function HomePage() {
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroDetails, setHeroDetails] = useState<Record<string, VodDetail>>({});
   const [heroBackdrops, setHeroBackdrops] = useState<Record<string, string>>({});
+  const [heroBackdropsReady, setHeroBackdropsReady] = useState<Record<string, boolean>>({});
   const heroBackdropRequestedRef = useRef<Set<string>>(new Set());
   const [heroMedia, setHeroMedia] = useState<
     Record<string, { mode: 'landscape-hd' | 'card' | 'failed'; ratio?: number }>
@@ -717,8 +718,8 @@ export function HomePage() {
                 const remarks = detail?.vod_remarks || item.vod_remarks;
                 const synopsis = sanitizeSynopsis(detail?.vod_content);
                 const posterPic = detail?.vod_pic || item.vod_pic;
-                const backdropPic = heroBackdrops[key] || posterPic;
-                const hasTmdbBackdrop = Boolean(heroBackdrops[key]);
+                const tmdbBackdrop = heroBackdrops[key];
+                const tmdbReady = Boolean(tmdbBackdrop && heroBackdropsReady[key]);
 
                 const metaParts = [year, typeName, remarks].filter(Boolean);
                 const latestHistory = findLatestHistory(item.siteKey, item.vod_id);
@@ -735,31 +736,21 @@ export function HomePage() {
                     aria-hidden={!isActive}
                     className={`hero-slide ${isActive ? 'active' : ''}`}
                   >
-                    {/* Artwork Layer: HD Landscape Full-Bleed (or TMDB 16:9) vs Portrait/Low-Res Editorial Stage */}
-                    {isLandscapeHd || hasTmdbBackdrop ? (
-                      <div className="absolute inset-0 overflow-hidden bg-[#0B0D12]">
+                    {/* Base Artwork Layer (stays visible until TMDB 16:9 still finishes loading) */}
+                    {isLandscapeHd ? (
+                      <div className={`absolute inset-0 overflow-hidden bg-[#0B0D12] hero-base-fade ${tmdbReady ? 'is-replaced' : ''}`}>
                         <PosterImage
-                          src={backdropPic}
+                          src={posterPic}
                           alt={item.vod_name}
                           hideFallbackText
                           loading={idx === 0 ? 'eager' : 'lazy'}
                           className={`w-full h-full object-cover object-[center_22%] ${isActive ? 'hero-bg-drift' : ''}`}
                           onImageLoad={(info) => handleHeroImageLoad(key, info)}
-                          onImageError={() => {
-                            if (hasTmdbBackdrop) {
-                              setHeroBackdrops((prev) => {
-                                const next = { ...prev };
-                                delete next[key];
-                                return next;
-                              });
-                            } else {
-                              handleHeroImageError(key);
-                            }
-                          }}
+                          onImageError={() => handleHeroImageError(key)}
                         />
                       </div>
                     ) : (
-                      <div className="hero-portrait-backdrop">
+                      <div className={`hero-portrait-backdrop hero-base-fade ${tmdbReady ? 'is-replaced' : ''}`}>
                         <div className="hero-portrait-ambient">
                           <PosterImage
                             src={posterPic}
@@ -786,6 +777,35 @@ export function HomePage() {
                             />
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {/* TMDB 16:9 Crossfade Layer (fades in smoothly only after image decode completes) */}
+                    {tmdbBackdrop && (
+                      <div className={`hero-tmdb-layer ${tmdbReady ? 'is-ready' : ''}`}>
+                        <PosterImage
+                          key={tmdbBackdrop}
+                          src={tmdbBackdrop}
+                          alt={item.vod_name}
+                          hideFallbackText
+                          loading={idx === 0 ? 'eager' : 'lazy'}
+                          className={`w-full h-full object-cover object-[center_22%] ${isActive ? 'hero-bg-drift' : ''}`}
+                          onImageLoad={() => {
+                            setHeroBackdropsReady((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+                          }}
+                          onImageError={() => {
+                            setHeroBackdrops((prev) => {
+                              const next = { ...prev };
+                              delete next[key];
+                              return next;
+                            });
+                            setHeroBackdropsReady((prev) => {
+                              const next = { ...prev };
+                              delete next[key];
+                              return next;
+                            });
+                          }}
+                        />
                       </div>
                     )}
 

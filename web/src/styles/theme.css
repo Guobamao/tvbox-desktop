@@ -2007,6 +2007,50 @@ html.theme-animating span {
   opacity: 0.66;
 }
 
+.detail-backdrop-tmdb {
+  position: absolute;
+  inset: 0;
+  opacity: 0 !important;
+  transition: opacity 0.5s var(--ease-apple);
+}
+
+[data-theme="dark"] .detail-backdrop-tmdb.is-ready {
+  opacity: 0.74 !important;
+}
+
+[data-theme="light"] .detail-backdrop-tmdb.is-ready {
+  opacity: 0.66 !important;
+}
+
+.hero-tmdb-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s var(--ease-apple);
+}
+
+.hero-tmdb-layer.is-ready {
+  opacity: 1;
+}
+
+.hero-base-fade {
+  transition: opacity 0.5s var(--ease-apple);
+}
+
+.hero-base-fade.is-replaced {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-backdrop-tmdb,
+  .hero-tmdb-layer,
+  .hero-base-fade {
+    transition: none;
+  }
+}
+
 /* Dual stacked scrim layers crossfade via opacity in lockstep with #root background */
 .detail-backdrop-scrim {
   position: absolute;

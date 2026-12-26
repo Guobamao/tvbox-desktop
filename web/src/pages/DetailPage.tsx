@@ -92,12 +92,14 @@ export function DetailPage() {
   const [extBusy, setExtBusy] = useState(false);
   const [locateTick, setLocateTick] = useState(0);
   const [tmdbBackdrop, setTmdbBackdrop] = useState<string | null>(null);
+  const [tmdbReady, setTmdbReady] = useState(false);
   const extWrapRef = useRef<HTMLDivElement>(null);
   const activeEpBtnRef = useRef<HTMLButtonElement>(null);
 
   // Asynchronously enhance detail backdrop with TMDB 16:9 still (falls back silently to vod_pic)
   useEffect(() => {
     setTmdbBackdrop(null);
+    setTmdbReady(false);
     if (!detail?.vod_name || !isTauriRuntime()) return;
     let cancelled = false;
     void api.tmdbBackdrop(detail.vod_name, detail.vod_year).then((url) => {
@@ -449,12 +451,27 @@ export function DetailPage() {
       {/* Full-Width Atmospheric Backdrop with Subtle Detail-Preserving Blur */}
       <div className="detail-backdrop">
         <PosterImage
-          src={tmdbBackdrop || detail.vod_pic}
+          src={detail.vod_pic}
           alt={detail.vod_name}
           hideFallbackText
           loading="eager"
           className="detail-backdrop-img"
         />
+        {tmdbBackdrop && (
+          <PosterImage
+            key={tmdbBackdrop}
+            src={tmdbBackdrop}
+            alt={detail.vod_name}
+            hideFallbackText
+            loading="eager"
+            onImageLoad={() => setTmdbReady(true)}
+            onImageError={() => {
+              setTmdbBackdrop(null);
+              setTmdbReady(false);
+            }}
+            className={`detail-backdrop-img detail-backdrop-tmdb ${tmdbReady ? 'is-ready' : ''}`}
+          />
+        )}
         <div className="detail-backdrop-scrim detail-backdrop-scrim-dark" />
         <div className="detail-backdrop-scrim detail-backdrop-scrim-light" />
       </div>
