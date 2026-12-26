@@ -7,109 +7,27 @@ import { api, isTauriRuntime } from '@/api/tauri';
 import { DanmakuMatchModal } from '@/components/DanmakuMatchModal';
 import { PosterImage } from '@/components/PosterImage';
 import { useAppStore } from '@/store/appStore';
-import type { DanmakuItem, DanmakuLoadResult, Episode, VodDetail } from '@/types';
+import type { DanmakuItem, DanmakuLoadResult, VodDetail } from '@/types';
 import { buildEpisodeGroups, formatDuration } from '@/utils/media';
-
-interface DanmakuMeta {
-  source: string;
-  title?: string;
-  episodeTitle?: string;
-  animeId?: string;
-  episodeId?: string;
-  count: number;
-}
-
-type DrawerTab = 'episodes' | 'danmaku' | 'lines';
-type ActivePopover = 'settings' | 'speed' | null;
-type AudioBoostMode = 'auto' | 1 | 2 | 4 | 6 | 8;
-
-const AUDIO_BOOST_STORAGE_KEY = 'tvbox_audio_boost';
-const AUDIO_BOOST_OPTIONS: Array<{ value: AudioBoostMode; label: string }> = [
-  { value: 'auto', label: '自动' },
-  { value: 1, label: '关闭' },
-  { value: 2, label: '2×' },
-  { value: 4, label: '4×' },
-  { value: 6, label: '6×' },
-  { value: 8, label: '8×' },
-];
-
-function readSavedAudioBoost(): AudioBoostMode {
-  try {
-    const raw = localStorage.getItem(AUDIO_BOOST_STORAGE_KEY);
-    if (!raw || raw === 'auto') return 'auto';
-    const n = Number(raw);
-    return n === 1 || n === 2 || n === 4 || n === 6 || n === 8 ? n : 'auto';
-  } catch {
-    return 'auto';
-  }
-}
-
-function audioBoostLabel(mode: AudioBoostMode): string {
-  if (mode === 'auto') return '自动';
-  if (mode === 1) return '关闭';
-  if (mode === 4) return '电影 4×';
-  return `${mode}×`;
-}
-
-interface SeasonBucket {
-  id: string;
-  label: string;
-  items: Array<{ ep: Episode; origIndex: number }>;
-}
-
-const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const IDLE_HIDE_MS = 3000;
-const SEEK_STEP_SEC = 5;
-const VOL_STEP = 0.05;
-const LONG_PRESS_MS = 300;
-const TEMP_BOOST_RATE = 3;
-const SEASON_RE = /(第[一二三四五六七八九十\d]+季|S0?\d+)/i;
-
-function formatSpeed(bps: number): string {
-  if (!Number.isFinite(bps) || bps <= 0) return '0 KB/s';
-  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
-  if (bps >= 1024) return `${Math.round(bps / 1024)} KB/s`;
-  return '0 KB/s';
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return Boolean(target.closest('[contenteditable="true"]'));
-}
-
-function buildSeasonBuckets(episodes: Episode[]): SeasonBucket[] {
-  if (episodes.length === 0) return [];
-  const map = new Map<string, Array<{ ep: Episode; origIndex: number }>>();
-  let matchedSeasons = 0;
-
-  episodes.forEach((ep, origIndex) => {
-    const m = ep.name.match(SEASON_RE);
-    const key = m ? m[1].toUpperCase() : '第 1 季';
-    if (m) matchedSeasons += 1;
-    const list = map.get(key);
-    if (list) list.push({ ep, origIndex });
-    else map.set(key, [{ ep, origIndex }]);
-  });
-
-  if (matchedSeasons > 0 && map.size >= 2) {
-    return Array.from(map.entries()).map(([label, items], idx) => ({
-      id: `season-${idx}`,
-      label,
-      items,
-    }));
-  }
-
-  return [
-    {
-      id: 'season-0',
-      label: '第 1 季',
-      items: episodes.map((ep, origIndex) => ({ ep, origIndex })),
-    },
-  ];
-}
+import { PlayerDrawer } from './player/PlayerDrawer';
+import {
+  AUDIO_BOOST_OPTIONS,
+  AUDIO_BOOST_STORAGE_KEY,
+  audioBoostLabel,
+  formatSpeed,
+  IDLE_HIDE_MS,
+  isEditableElement,
+  LONG_PRESS_MS,
+  PLAYBACK_RATES,
+  readSavedAudioBoost,
+  SEEK_STEP_SEC,
+  TEMP_BOOST_RATE,
+  VOL_STEP,
+  type ActivePopover,
+  type AudioBoostMode,
+  type DanmakuMeta,
+  type DrawerTab,
+} from './player/playerHelpers';
 
 export interface PlayerPageProps {
   siteKey: string;
@@ -136,7 +54,6 @@ export function PlayerPage({
   const [lineIdx, setLineIdx] = useState(propLineIdx);
   const [epIdx, setEpIdx] = useState(propEpIdx);
   const [reversed, setReversed] = useState(false);
-  const [seasonIdx, setSeasonIdx] = useState(0);
   const [groupIdx, setGroupIdx] = useState(0);
 
   // Stream resolution & playback state
@@ -327,7 +244,6 @@ export function PlayerPage({
   useEffect(() => {
     setDetail(initialDetail ?? null);
     lockedAnimeRef.current = {};
-    setSeasonIdx(0);
     setGroupIdx(0);
   }, [decodedSiteKey, decodedVodId, initialDetail]);
 
@@ -414,25 +330,11 @@ export function PlayerPage({
     }
   }, [visible, detail, currentLine, currentEp, setPlayerHeader]);
 
-  // Season & episode grouping
-  const seasonBuckets = useMemo(
-    () => buildSeasonBuckets(currentLine?.episodes || []),
-    [currentLine],
+  // Episode grouping (>40 episodes)
+  const groups = useMemo(
+    () => buildEpisodeGroups(currentLine?.episodes || [], reversed, 40),
+    [currentLine, reversed],
   );
-  const safeSeasonIdx = Math.min(seasonIdx, Math.max(0, seasonBuckets.length - 1));
-  const activeSeasonItems = seasonBuckets[safeSeasonIdx]?.items || [];
-
-  const groups = useMemo(() => {
-    const rawGroups = buildEpisodeGroups(
-      activeSeasonItems.map((x) => x.ep),
-      reversed,
-      40,
-    );
-    return rawGroups.map((g) => ({
-      label: g.label,
-      items: g.items.map((it) => activeSeasonItems[it.origIndex]).filter(Boolean),
-    }));
-  }, [activeSeasonItems, reversed]);
 
   const safeGroupIdx = Math.min(groupIdx, Math.max(0, groups.length - 1));
   const visibleEpisodes = groups[safeGroupIdx]?.items || [];
@@ -454,12 +356,7 @@ export function PlayerPage({
     return null;
   }, [library.history, decodedSiteKey, decodedVodId, lineIdx]);
 
-  // Keep active episode's season & 40-ep group synced
-  useEffect(() => {
-    const sIdx = seasonBuckets.findIndex((s) => s.items.some((it) => it.origIndex === epIdx));
-    if (sIdx >= 0 && sIdx !== seasonIdx) setSeasonIdx(sIdx);
-  }, [epIdx, lineIdx, seasonBuckets]);
-
+  // Keep active episode's 40-ep group synced
   useEffect(() => {
     const gIdx = groups.findIndex((g) => g.items.some((it) => it.origIndex === epIdx));
     if (gIdx >= 0) setGroupIdx(gIdx);
@@ -2275,445 +2172,45 @@ export function PlayerPage({
           </footer>
 
           {/* ==================== Right Feature Drawer (System Theme Adaptive Strong Glass) ==================== */}
-          <div
-            className={`player-drawer-scrim ${drawerTab !== null ? 'open' : ''}`}
-            onClick={() => setDrawerTab(null)}
+          <PlayerDrawer
+            drawerTab={drawerTab}
+            setDrawerTab={setDrawerTab}
+            drawerBodyRef={drawerBodyRef}
+            activeEpBtnRef={activeEpBtnRef}
+            pointerInControlsRef={pointerInControlsRef}
+            clearIdleTimer={clearIdleTimer}
+            scheduleAutoHide={scheduleAutoHide}
+            detail={detail}
+            currentEp={currentEp}
+            currentLine={currentLine}
+            lineIdx={lineIdx}
+            epIdx={epIdx}
+            openDetailPage={openDetailPage}
+            setGroupIdx={setGroupIdx}
+            totalEpisodes={totalEpisodes}
+            reversed={reversed}
+            setReversed={setReversed}
+            groups={groups}
+            safeGroupIdx={safeGroupIdx}
+            visibleEpisodes={visibleEpisodes}
+            hasLongEpNames={hasLongEpNames}
+            currentHistoryItem={currentHistoryItem}
+            selectEpisode={selectEpisode}
+            danmakuMeta={danmakuMeta}
+            setDanmakuMeta={setDanmakuMeta}
+            danmakuOn={danmakuOn}
+            handleToggleDanmaku={handleToggleDanmaku}
+            dmOpacityPct={dmOpacityPct}
+            settings={settings}
+            patchDanmakuSetting={patchDanmakuSetting}
+            setMatchModalOpen={setMatchModalOpen}
+            applyDanmakuToPlayer={applyDanmakuToPlayer}
+            showToast={showToast}
+            showOsd={showOsd}
+            netdiskStreams={netdiskStreams}
+            streamMode={streamMode}
+            switchNetdiskMode={switchNetdiskMode}
           />
-
-          <aside
-            role="dialog"
-            aria-modal={drawerTab !== null}
-            aria-label="播放器功能抽屉"
-            className={`player-drawer-overlay surface-glass-strong ${drawerTab !== null ? 'open' : ''}`}
-            onMouseEnter={() => {
-              pointerInControlsRef.current = true;
-              clearIdleTimer();
-            }}
-            onMouseLeave={() => {
-              pointerInControlsRef.current = false;
-              scheduleAutoHide();
-            }}
-          >
-            {/* Drawer Header: Poster + Title (click to open Detail) + 3 Tabs */}
-            <div
-              className="px-4 pt-3.5 pb-3 shrink-0"
-              style={{ borderBottom: '1px solid var(--divider)' }}
-            >
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <button
-                  type="button"
-                  disabled={!detail}
-                  onClick={openDetailPage}
-                  title={detail ? `查看「${detail.vod_name}」详情` : undefined}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left group cursor-pointer disabled:cursor-default"
-                >
-                  <div
-                    className="w-8 aspect-[2/3] rounded-[6px] overflow-hidden shrink-0"
-                    style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}
-                  >
-                    <PosterImage
-                      src={detail?.vod_pic}
-                      alt={detail?.vod_name || '海报'}
-                      hideFallbackText
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div
-                      className="text-[13.5px] font-semibold truncate group-hover:underline"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {detail?.vod_name || '播放控制'}
-                    </div>
-                    <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                      {currentEp ? currentEp.name : '等待加载'}
-                      {currentLine ? ` · ${currentLine.name}` : ''}
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭抽屉"
-                  onClick={() => setDrawerTab(null)}
-                  className="frosted-btn w-7 h-7 !p-0 rounded-full shrink-0 flex items-center justify-center"
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-
-              <div className="seg-control w-full grid grid-cols-3">
-                {(
-                  [
-                    { id: 'episodes', label: '选集' },
-                    { id: 'danmaku', label: '弹幕' },
-                    { id: 'lines', label: '播放线路' },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setDrawerTab(t.id)}
-                    className={`seg-btn !px-2 text-center ${drawerTab === t.id ? 'active' : ''}`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Drawer Body */}
-            <div ref={drawerBodyRef} className="flex-1 overflow-y-auto px-4 py-3.5 min-h-0">
-              {/* Tab 1: Episodes (Season Switcher + >40 Chunks + Sort) */}
-              {drawerTab === 'episodes' && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {seasonBuckets.map((s, idx) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => {
-                            setSeasonIdx(idx);
-                            setGroupIdx(0);
-                          }}
-                          className={`filter-pill px-3 py-1 rounded-full text-[11.5px] font-medium ${
-                            idx === safeSeasonIdx ? 'active' : ''
-                          }`}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {totalEpisodes > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setReversed((r) => !r)}
-                        className="frosted-btn h-7 px-2.5 rounded-full text-[11.5px] font-medium shrink-0"
-                      >
-                        {reversed ? '倒序' : '正序'}
-                      </button>
-                    )}
-                  </div>
-
-                  {groups.length > 1 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {groups.map((g, i) => (
-                        <button
-                          key={g.label}
-                          type="button"
-                          onClick={() => setGroupIdx(i)}
-                          className={`filter-pill px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                            i === safeGroupIdx ? 'active' : ''
-                          }`}
-                        >
-                          {g.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {visibleEpisodes.length > 0 ? (
-                    <div className={`grid ${hasLongEpNames ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
-                      {visibleEpisodes.map(({ ep, origIndex }) => {
-                        const isUnavailable = !ep.url || !ep.url.trim();
-                        const isCur = origIndex === epIdx && !isUnavailable;
-                        const isWatched =
-                          !isCur &&
-                          !isUnavailable &&
-                          currentHistoryItem !== null &&
-                          origIndex < currentHistoryItem.epIndex;
-                        const stateClass = isUnavailable
-                          ? 'unavailable'
-                          : isCur
-                            ? 'current'
-                            : isWatched
-                              ? 'watched'
-                              : '';
-
-                        return (
-                          <button
-                            key={`${ep.url}-${origIndex}`}
-                            ref={isCur ? activeEpBtnRef : undefined}
-                            type="button"
-                            disabled={isUnavailable}
-                            title={isUnavailable ? `${ep.name}（暂无可用地址）` : ep.name}
-                            onClick={() => selectEpisode(lineIdx, origIndex)}
-                            className={`player-ep-btn ${stateClass}`}
-                          >
-                            {isCur && (
-                              <span className="eq-bars" aria-hidden="true">
-                                <span />
-                                <span />
-                                <span />
-                              </span>
-                            )}
-                            <span className="truncate">{ep.name}</span>
-                            {isWatched && (
-                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="shrink-0 opacity-60" aria-hidden="true">
-                                <polyline points="20 6 9 17 4 12" />
-                              </svg>
-                            )}
-                            {isCur && (
-                              <span
-                                className="absolute left-0 right-0 bottom-0 h-[2px]"
-                                style={{ background: 'var(--accent)' }}
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="py-12 text-center text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
-                      暂无可选剧集
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Tab 2: Danmaku Toggle + Live Settings + Match Entry */}
-              {drawerTab === 'danmaku' && (
-                <div className="space-y-3.5">
-                  <div
-                    className="flex items-center justify-between p-3 rounded-2xl"
-                    style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}
-                  >
-                    <div>
-                      <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                        显示弹幕
-                      </div>
-                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                        {danmakuMeta
-                          ? `${danmakuMeta.source} · ${danmakuMeta.count} 条`
-                          : '当前未加载弹幕'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={danmakuOn}
-                      onClick={handleToggleDanmaku}
-                      className="apple-switch"
-                    >
-                      <span className="knob" />
-                    </button>
-                  </div>
-
-                  <div
-                    className="p-3.5 rounded-2xl space-y-3.5"
-                    style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}
-                  >
-                    <div>
-                      <div className="flex justify-between text-[12px] mb-1.5">
-                        <span style={{ color: 'var(--text-primary)' }}>不透明度</span>
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {dmOpacityPct}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={20}
-                        max={100}
-                        step={5}
-                        value={dmOpacityPct}
-                        onChange={(e) => patchDanmakuSetting({ opacity: Number(e.target.value) / 100 })}
-                        className="cinema-slider w-full"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between text-[12px] mb-1.5">
-                        <span style={{ color: 'var(--text-primary)' }}>字体大小</span>
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {settings.danmaku.fontSize}px
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={16}
-                        max={36}
-                        step={1}
-                        value={settings.danmaku.fontSize}
-                        onChange={(e) => patchDanmakuSetting({ fontSize: Number(e.target.value) })}
-                        className="cinema-slider w-full"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between text-[12px] mb-1.5">
-                        <span style={{ color: 'var(--text-primary)' }}>显示区域</span>
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {settings.danmaku.area}% 画面
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={25}
-                        max={100}
-                        step={25}
-                        value={settings.danmaku.area}
-                        onChange={(e) => patchDanmakuSetting({ area: Number(e.target.value) })}
-                        className="cinema-slider w-full"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between text-[12px] mb-1.5">
-                        <span style={{ color: 'var(--text-primary)' }}>滚动速度</span>
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
-                          {settings.danmaku.speed}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={3}
-                        max={12}
-                        step={1}
-                        value={settings.danmaku.speed}
-                        onChange={(e) => patchDanmakuSetting({ speed: Number(e.target.value) })}
-                        className="cinema-slider w-full"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[12px]" style={{ color: 'var(--text-primary)' }}>
-                        防重叠轨道
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={settings.danmaku.antiOverlap}
-                        onClick={() =>
-                          patchDanmakuSetting({ antiOverlap: !settings.danmaku.antiOverlap })
-                        }
-                        className="apple-switch"
-                      >
-                        <span className="knob" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMatchModalOpen(true)}
-                      className="frosted-btn primary flex-1 py-2 rounded-full text-[12.5px] font-medium"
-                    >
-                      {danmakuMeta ? '更换弹幕源' : '手动匹配弹幕'}
-                    </button>
-                    {danmakuMeta && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDanmakuMeta(null);
-                          applyDanmakuToPlayer([]);
-                          showToast('已清空当前弹幕');
-                        }}
-                        className="frosted-btn danger px-3.5 py-2 rounded-full text-[12px]"
-                      >
-                        清空
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 3: Play Lines + Netdisk Dual-Stream Switch */}
-              {drawerTab === 'lines' && (
-                <div className="space-y-3">
-                  {netdiskStreams?.transcodeUrl && (
-                    <div
-                      className="p-3 rounded-2xl"
-                      style={{ background: 'var(--bg-subcard)', border: '1px solid var(--border-subtle)' }}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                          网盘播放流
-                        </span>
-                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          解码异常时自动回退
-                        </span>
-                      </div>
-                      <div className="seg-control w-full grid grid-cols-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (streamMode !== 'original') switchNetdiskMode('original');
-                          }}
-                          className={`seg-btn !px-2 text-center ${streamMode === 'original' ? 'active' : ''}`}
-                        >
-                          原画直连
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (streamMode !== 'transcode') switchNetdiskMode('transcode');
-                          }}
-                          className={`seg-btn !px-2 text-center ${streamMode === 'transcode' ? 'active' : ''}`}
-                        >
-                          官方转码流
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    {(detail?.lines || []).map((line, i) => {
-                      const isActive = i === lineIdx;
-                      const usableCount = line.episodes.filter((ep) => Boolean(ep.url && ep.url.trim())).length;
-                      return (
-                        <button
-                          key={`${line.name}-${i}`}
-                          type="button"
-                          onClick={() => {
-                            if (i === lineIdx) return;
-                            selectEpisode(
-                              i,
-                              Math.min(epIdx, Math.max(0, line.episodes.length - 1)),
-                              `已切换至线路：${line.name}`,
-                            );
-                            showOsd(`线路：${line.name}`);
-                          }}
-                          className={`player-line-card ${isActive ? 'active' : ''}`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{
-                                  background:
-                                    usableCount === 0
-                                      ? 'var(--text-muted)'
-                                      : isActive
-                                        ? 'var(--accent)'
-                                        : '#10B981',
-                                }}
-                              />
-                              <span className="text-[13px] font-medium truncate">{line.name}</span>
-                            </div>
-                            <div className="text-[11px] mt-0.5 pl-4" style={{ color: 'var(--text-muted)' }}>
-                              共 {usableCount} 集可用
-                            </div>
-                          </div>
-                          {isActive && (
-                            <span className="text-[11.5px] font-semibold shrink-0">当前使用</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                    {(detail?.lines || []).length === 0 && (
-                      <div className="py-12 text-center text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
-                        暂无可用播放线路
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </aside>
 
           <DanmakuMatchModal
             open={matchModalOpen}
