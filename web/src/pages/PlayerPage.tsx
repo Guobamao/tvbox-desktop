@@ -960,6 +960,9 @@ export function PlayerPage({
     };
 
     const progressTimer = window.setInterval(saveProgress, 8000);
+    window.addEventListener('beforeunload', saveProgress);
+
+    art.on('video:pause', saveProgress);
 
     art.on('video:ended', () => {
       saveProgress();
@@ -1086,6 +1089,7 @@ export function PlayerPage({
       if (hlsIdleTimer) window.clearInterval(hlsIdleTimer);
       boostCleanup?.();
       window.clearInterval(progressTimer);
+      window.removeEventListener('beforeunload', saveProgress);
       saveProgress();
       if (hlsRef.current) {
         hlsRef.current.destroy();
