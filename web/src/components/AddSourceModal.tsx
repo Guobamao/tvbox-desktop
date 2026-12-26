@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SourcePresetInfo } from '@/types';
 
 interface AddSourceModalProps {
@@ -28,13 +28,21 @@ export function AddSourceModal({
   onClose,
   onConfirm,
 }: AddSourceModalProps) {
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      urlInputRef.current?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -49,8 +57,19 @@ export function AddSourceModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[460px] modal-panel surface-glass-strong p-6">
-        <h3 id="add-source-modal-title" className="text-[17px] font-semibold mb-1.5">
+      <div className="w-full max-w-[460px] modal-panel surface-glass-strong p-6 relative">
+        <button
+          type="button"
+          aria-label="关闭"
+          onClick={onClose}
+          className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--win-btn-hover)] cursor-pointer transition-colors"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+        <h3 id="add-source-modal-title" className="text-[17px] font-semibold mb-1.5 pr-8">
           {mode === 'edit' ? '编辑订阅源' : '添加订阅源'}
         </h3>
         <p className="text-[12.5px] mb-4" style={{ color: 'var(--text-secondary)' }}>
@@ -66,6 +85,7 @@ export function AddSourceModal({
           className="cinema-input w-full text-[13px] mb-3"
         />
         <input
+          ref={urlInputRef}
           type="text"
           value={url}
           onChange={(e) => onUrlChange(e.target.value)}

@@ -143,7 +143,7 @@ export function DanmakuMatchModal({
           type="button"
           aria-label="关闭"
           onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer transition-colors"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--win-btn-hover)] cursor-pointer transition-colors"
           style={{ color: 'var(--text-secondary)' }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
