@@ -24,6 +24,8 @@ const CHECK_TMDB_URLS: &[&str] = &[
 const HOSTS_TTL_SECS: u64 = 12 * 3600;
 const POSITIVE_CACHE_TTL_SECS: u64 = 30 * 24 * 3600;
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 3600;
+const PROXY_DETECT_TTL_SECS: u64 = 5 * 60;
+const MAX_CACHE_ENTRIES: usize = 500;
 const CACHE_VERSION: u32 = 2;
 
 fn now_secs() -> u64 {
@@ -54,10 +56,12 @@ struct TmdbCacheFile {
 struct TmdbInner {
     cache: TmdbCacheFile,
     client: Client,
+    proxy_checked_at: u64,
+    proxy_client: Option<Client>,
     loaded: bool,
 }
 
-/// 进程内 TMDB 剧照解析器（通过 CheckTMDB IP 直接解析，不改动系统 `hosts`）
+/// 进程内 TMDB 剧照解析器（优先 CheckTMDB IP 直连，失败时自动回退系统代理，不改动系统 `hosts`）
 pub struct TmdbClient {
     cache_path: PathBuf,
     bootstrap_client: Client,
@@ -74,6 +78,8 @@ impl TmdbClient {
             inner: Mutex::new(TmdbInner {
                 cache: TmdbCacheFile::default(),
                 client: bootstrap_client,
+                proxy_checked_at: 0,
+                proxy_client: None,
                 loaded: false,
             }),
         })
@@ -82,6 +88,21 @@ impl TmdbClient {
     /// 返回已注入 CheckTMDB 动态 IP 解析规则的 HTTP 客户端（供本地图片代理复用）
     pub async fn image_client(&self) -> Client {
         self.ensure_ready().await
+    }
+
+    /// 若检测到环境变量或 Windows 系统代理，返回走系统代理的备用 HTTP 客户端
+    pub async fn system_proxy_client(&self) -> Option<Client> {
+        let mut inner = self.inner.lock().await;
+        if inner.proxy_checked_at > 0
+            && now_secs().saturating_sub(inner.proxy_checked_at) < PROXY_DETECT_TTL_SECS
+        {
+            return inner.proxy_client.clone();
+        }
+        inner.proxy_checked_at = now_secs();
+        let proxy_url = detect_system_proxy();
+        let next = proxy_url.and_then(|u| build_proxy_client(&u));
+        inner.proxy_client = next.clone();
+        next
     }
 
     /// 根据片名与可选年份解析 TMDB 16:9 横版剧照（失败或无结果时静默返回 `None`）
@@ -113,15 +134,26 @@ impl TmdbClient {
             }
         }
 
-        let mut backdrop_url = self
+        let first = self
             .search_backdrop(&client, &cleaned, year_norm.as_deref())
-            .await?;
+            .await;
+        let (active_client, mut backdrop_url) = match first {
+            Some(v) => (client, v),
+            None => {
+                // 直连失败时若检测到系统代理，自动切到系统代理重试一次
+                let proxy_client = self.system_proxy_client().await?;
+                let retried = self
+                    .search_backdrop(&proxy_client, &cleaned, year_norm.as_deref())
+                    .await?;
+                (proxy_client, retried)
+            }
+        };
 
         // 首轮未命中时，用去掉尾部年份/季数数字/副标题的宽松词再补查一次（不干扰《复仇者联盟2》等精确续作）
         if backdrop_url.is_none() {
             if let Some(fallback) = relaxed_title_fallback(&cleaned) {
                 backdrop_url = self
-                    .search_backdrop(&client, &fallback, year_norm.as_deref())
+                    .search_backdrop(&active_client, &fallback, year_norm.as_deref())
                     .await?;
             }
         }
@@ -135,6 +167,7 @@ impl TmdbClient {
                     fetched_at: now_secs(),
                 },
             );
+            prune_cache(&mut inner.cache.backdrops, MAX_CACHE_ENTRIES);
             inner.cache.clone()
         };
         self.persist_cache(&snapshot).await;
@@ -340,6 +373,107 @@ fn build_client(hosts: &HashMap<String, IpAddr>) -> Client {
         }
     }
     builder.build().unwrap_or_else(|_| Client::new())
+}
+
+fn build_proxy_client(proxy_url: &str) -> Option<Client> {
+    let proxy = reqwest::Proxy::all(proxy_url).ok()?;
+    Client::builder()
+        .proxy(proxy)
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(15))
+        .user_agent("TVBox-Desktop/2.0")
+        .build()
+        .ok()
+}
+
+fn normalize_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Windows ProxyServer 可能形如 "http=127.0.0.1:7897;https=127.0.0.1:7897"
+    let picked = if trimmed.contains('=') {
+        let mut https = None;
+        let mut http = None;
+        for part in trimmed.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim();
+                if !val.is_empty() {
+                    if key == "https" {
+                        https = Some(val);
+                    } else if key == "http" {
+                        http = Some(val);
+                    }
+                }
+            }
+        }
+        https.or(http)?
+    } else {
+        trimmed
+    };
+    if picked.contains("://") {
+        Some(picked.to_string())
+    } else {
+        Some(format!("http://{picked}"))
+    }
+}
+
+fn detect_system_proxy() -> Option<String> {
+    for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(url) = normalize_proxy_url(&val) {
+                return Some(url);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut enabled = false;
+        let mut server: Option<String> = None;
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("ProxyEnable") {
+                enabled = parts[2] == "0x1" || parts[2] == "1";
+            } else if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("ProxyServer") {
+                server = Some(parts[2..].join(" "));
+            }
+        }
+        if enabled {
+            return server.as_deref().and_then(normalize_proxy_url);
+        }
+    }
+    None
+}
+
+/// 裁剪本地缓存条目至上限：优先按时间淘汰负缓存，其次淘汰最旧的正缓存
+fn prune_cache(map: &mut HashMap<String, CachedBackdrop>, max_entries: usize) {
+    if map.len() <= max_entries {
+        return;
+    }
+    let remove_count = map.len() - max_entries;
+    let mut keys: Vec<(String, bool, u64)> = map
+        .iter()
+        .map(|(k, v)| (k.clone(), v.url.is_some(), v.fetched_at))
+        .collect();
+    keys.sort_by_key(|(_, is_pos, ts)| (*is_pos, *ts));
+    for (k, _, _) in keys.into_iter().take(remove_count) {
+        map.remove(&k);
+    }
 }
 
 async fn fetch_check_tmdb_hosts(client: &Client) -> Option<HashMap<String, IpAddr>> {
@@ -627,6 +761,35 @@ not-an-ip                   api.themoviedb.org
         assert_eq!(relaxed_title_fallback("心脏信号5").as_deref(), Some("心脏信号"));
         assert_eq!(relaxed_title_fallback("任何事都为你做-秘书镇2").as_deref(), Some("任何事都为你做"));
         assert_eq!(clean_title("斗破苍穹剧场版 双帝之战\u{200B}"), "斗破苍穹剧场版 双帝之战");
+    }
+
+    #[test]
+    fn prunes_negative_entries_before_oldest_positive_entries() {
+        let mut map = HashMap::new();
+        map.insert("pos_old".into(), CachedBackdrop { url: Some("u1".into()), fetched_at: 10 });
+        map.insert("pos_new".into(), CachedBackdrop { url: Some("u2".into()), fetched_at: 30 });
+        map.insert("neg_old".into(), CachedBackdrop { url: None, fetched_at: 5 });
+        map.insert("neg_new".into(), CachedBackdrop { url: None, fetched_at: 20 });
+        prune_cache(&mut map, 2);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("pos_old"));
+        assert!(map.contains_key("pos_new"));
+    }
+
+    #[test]
+    fn normalizes_windows_proxy_server_formats() {
+        assert_eq!(
+            normalize_proxy_url("127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            normalize_proxy_url("http=127.0.0.1:8080;https=127.0.0.1:8443").as_deref(),
+            Some("http://127.0.0.1:8443")
+        );
+        assert_eq!(
+            normalize_proxy_url("socks5://127.0.0.1:1080").as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
     }
 
     #[test]

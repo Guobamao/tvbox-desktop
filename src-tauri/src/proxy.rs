@@ -687,20 +687,36 @@ async fn handle_image(State(state): State<ProxyState>, Query(q): Query<ImgQuery>
     if !is_http_url(&q.u) {
         return cors_text(StatusCode::BAD_REQUEST, "Invalid URL");
     }
-    let img_client = if crate::tmdb::is_tmdb_image_url(&q.u) {
+    let is_tmdb = crate::tmdb::is_tmdb_image_url(&q.u);
+    let img_client = if is_tmdb {
         state.tmdb.image_client().await
     } else {
         state.client.clone()
     };
-    let mut req = img_client
-        .get(&q.u)
-        .header(header::USER_AGENT, PROXY_UA)
-        .timeout(Duration::from_secs(15));
-    if let Some(r) = q.r.filter(|s| is_http_url(s)) {
-        req = req.header(header::REFERER, r);
-    }
-    let Ok(res) = req.send().await else {
-        return cors_text(StatusCode::BAD_GATEWAY, "Image fetch failed");
+    let send_with = |c: Client| {
+        let mut req = c
+            .get(&q.u)
+            .header(header::USER_AGENT, PROXY_UA)
+            .timeout(Duration::from_secs(15));
+        if let Some(ref r) = q.r {
+            if is_http_url(r) {
+                req = req.header(header::REFERER, r);
+            }
+        }
+        req.send()
+    };
+    let res = match send_with(img_client).await {
+        Ok(r) => r,
+        Err(_) if is_tmdb => {
+            let Some(proxy_client) = state.tmdb.system_proxy_client().await else {
+                return cors_text(StatusCode::BAD_GATEWAY, "Image fetch failed");
+            };
+            let Ok(r) = send_with(proxy_client).await else {
+                return cors_text(StatusCode::BAD_GATEWAY, "Image fetch failed");
+            };
+            r
+        }
+        Err(_) => return cors_text(StatusCode::BAD_GATEWAY, "Image fetch failed"),
     };
     let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let ct = res
