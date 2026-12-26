@@ -21,6 +21,7 @@ pub mod sites;
 pub mod sources;
 pub mod spider;
 pub mod store;
+pub mod tmdb;
 pub mod types;
 
 use category::CategoryCache;
@@ -54,6 +55,7 @@ pub struct AppState {
     pub store: Store,
     pub http: HttpClient,
     pub proxy: LocalProxy,
+    pub tmdb: Arc<tmdb::TmdbClient>,
     pub sources: SourceManager,
     pub domains: DomainPool,
     pub search: SearchCoordinator,
@@ -660,12 +662,23 @@ async fn netdisk_import_data(
         .await
 }
 
+/// 根据片名与可选年份解析 TMDB 16:9 横版剧照 URL（无代理时通过 CheckTMDB 进程内 IP 解析）
+#[tauri::command]
+async fn tmdb_backdrop(
+    state: State<'_, AppState>,
+    title: String,
+    year: Option<String>,
+) -> Result<Option<String>, String> {
+    Ok(state.tmdb.resolve_backdrop(&title, year.as_deref()).await)
+}
+
 /// 构建并运行 Tauri 2 应用实例
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = resolve_data_dir();
     let http = HttpClient::new();
-    let proxy = LocalProxy::new(http.inner().clone());
+    let tmdb = tmdb::TmdbClient::new(data_dir.clone());
+    let proxy = LocalProxy::new(http.inner().clone(), tmdb.clone());
     let store = Store::new(data_dir.clone());
     let netdisk = NetdiskManager::new();
     let cleaned_on_exit = Arc::new(AtomicBool::new(false));
@@ -674,6 +687,7 @@ pub fn run() {
             store,
             http,
             proxy,
+            tmdb,
             sources: SourceManager::new(),
             domains: DomainPool::new(),
             search: SearchCoordinator::new(),
@@ -703,6 +717,7 @@ pub fn run() {
             proxy_register_hls,
             proxy_register_stream,
             proxy_image_url,
+            tmdb_backdrop,
             hls_filter_playlist,
             sources_list,
             sources_add,

@@ -91,8 +91,22 @@ export function DetailPage() {
   const [extMenuOpen, setExtMenuOpen] = useState(false);
   const [extBusy, setExtBusy] = useState(false);
   const [locateTick, setLocateTick] = useState(0);
+  const [tmdbBackdrop, setTmdbBackdrop] = useState<string | null>(null);
   const extWrapRef = useRef<HTMLDivElement>(null);
   const activeEpBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Asynchronously enhance detail backdrop with TMDB 16:9 still (falls back silently to vod_pic)
+  useEffect(() => {
+    setTmdbBackdrop(null);
+    if (!detail?.vod_name || !isTauriRuntime()) return;
+    let cancelled = false;
+    void api.tmdbBackdrop(detail.vod_name, detail.vod_year).then((url) => {
+      if (!cancelled && url) setTmdbBackdrop(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.siteKey, detail?.vod_id, detail?.vod_name, detail?.vod_year]);
 
   // Always start detail page from the top instead of inheriting the previous page's scrollTop
   useLayoutEffect(() => {
@@ -435,7 +449,7 @@ export function DetailPage() {
       {/* Full-Width Atmospheric Backdrop with Subtle Detail-Preserving Blur */}
       <div className="detail-backdrop">
         <PosterImage
-          src={detail.vod_pic}
+          src={tmdbBackdrop || detail.vod_pic}
           alt={detail.vod_name}
           hideFallbackText
           loading="eager"

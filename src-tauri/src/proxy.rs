@@ -465,6 +465,7 @@ struct HlsEntry {
 #[derive(Clone)]
 struct ProxyState {
     client: Client,
+    tmdb: Arc<crate::tmdb::TmdbClient>,
     port: u16,
     streams: Arc<Mutex<HashMap<String, Arc<StreamEntry>>>>,
     hls: Arc<Mutex<HashMap<String, HlsEntry>>>,
@@ -475,14 +476,16 @@ struct ProxyState {
 #[derive(Clone)]
 pub struct LocalProxy {
     client: Client,
+    tmdb: Arc<crate::tmdb::TmdbClient>,
     state: Arc<OnceCell<ProxyState>>,
 }
 
 impl LocalProxy {
     /// 创建尚未启动的本地代理实例（首次请求时惰性监听端口）
-    pub fn new(client: Client) -> Self {
+    pub fn new(client: Client, tmdb: Arc<crate::tmdb::TmdbClient>) -> Self {
         Self {
             client,
+            tmdb,
             state: Arc::new(OnceCell::new()),
         }
     }
@@ -501,6 +504,7 @@ impl LocalProxy {
                     .port();
                 let st = ProxyState {
                     client: self.client.clone(),
+                    tmdb: Arc::clone(&self.tmdb),
                     port,
                     streams: Arc::new(Mutex::new(HashMap::new())),
                     hls: Arc::new(Mutex::new(HashMap::new())),
@@ -683,8 +687,12 @@ async fn handle_image(State(state): State<ProxyState>, Query(q): Query<ImgQuery>
     if !is_http_url(&q.u) {
         return cors_text(StatusCode::BAD_REQUEST, "Invalid URL");
     }
-    let mut req = state
-        .client
+    let img_client = if crate::tmdb::is_tmdb_image_url(&q.u) {
+        state.tmdb.image_client().await
+    } else {
+        state.client.clone()
+    };
+    let mut req = img_client
         .get(&q.u)
         .header(header::USER_AGENT, PROXY_UA)
         .timeout(Duration::from_secs(15));
@@ -1427,7 +1435,10 @@ mod tests {
         });
 
         let client = Client::new();
-        let proxy = LocalProxy::new(client.clone());
+        let proxy = LocalProxy::new(
+            client.clone(),
+            crate::tmdb::TmdbClient::new(std::env::temp_dir().join("tvbox-test-tmdb")),
+        );
 
         let hls_url = proxy
             .register_hls(format!("http://127.0.0.1:{up_port}/test.m3u8"), HashMap::new(), None)
@@ -1520,7 +1531,10 @@ mod tests {
         });
 
         let client = Client::new();
-        let proxy = LocalProxy::new(client.clone());
+        let proxy = LocalProxy::new(
+            client.clone(),
+            crate::tmdb::TmdbClient::new(std::env::temp_dir().join("tvbox-test-tmdb")),
+        );
         let stream_url = proxy
             .register_stream_with_options(
                 format!("http://127.0.0.1:{up_port}/fake.mp4"),

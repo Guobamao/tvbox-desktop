@@ -75,6 +75,14 @@ export const api = {
       return url;
     }
   },
+  tmdbBackdrop: async (title: string, year?: string): Promise<string | null> => {
+    if (!title || !isTauriRuntime()) return null;
+    try {
+      return await invoke<string | null>('tmdb_backdrop', { title, year });
+    } catch {
+      return null;
+    }
+  },
 
   // Sources & Presets
   sourcesList: () => invoke<ConfigSource[]>('sources_list'),

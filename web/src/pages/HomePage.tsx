@@ -211,6 +211,8 @@ export function HomePage() {
   const [heroIdx, setHeroIdx] = useState(() => initialSnap?.heroIdx ?? 0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroDetails, setHeroDetails] = useState<Record<string, VodDetail>>({});
+  const [heroBackdrops, setHeroBackdrops] = useState<Record<string, string>>({});
+  const heroBackdropRequestedRef = useRef<Set<string>>(new Set());
   const [heroMedia, setHeroMedia] = useState<
     Record<string, { mode: 'landscape-hd' | 'card' | 'failed'; ratio?: number }>
   >({});
@@ -606,6 +608,22 @@ export function HomePage() {
     });
   }, []);
 
+  // Resolve TMDB 16:9 backdrops for hero slides in background (cached in Rust data/tmdb_cache.json)
+  useEffect(() => {
+    if (!isTauriRuntime() || heroItems.length === 0) return;
+    heroItems.forEach((item) => {
+      const key = makeVodKey(item.siteKey, item.vod_id);
+      if (heroBackdropRequestedRef.current.has(key)) return;
+      heroBackdropRequestedRef.current.add(key);
+      const year = heroDetails[key]?.vod_year || item.vod_year;
+      void api.tmdbBackdrop(item.vod_name, year).then((url) => {
+        if (url) {
+          setHeroBackdrops((prev) => (prev[key] === url ? prev : { ...prev, [key]: url }));
+        }
+      });
+    });
+  }, [heroItems, heroDetails]);
+
   const handleHeroImageError = useCallback((key: string) => {
     setHeroMedia((prev) => (prev[key]?.mode === 'failed' ? prev : { ...prev, [key]: { mode: 'failed' } }));
   }, []);
@@ -778,7 +796,9 @@ export function HomePage() {
                 const score = rawScore && rawScore !== '0' && rawScore !== '0.0' ? rawScore : '';
                 const remarks = detail?.vod_remarks || item.vod_remarks;
                 const synopsis = sanitizeSynopsis(detail?.vod_content);
-                const pic = detail?.vod_pic || item.vod_pic;
+                const posterPic = detail?.vod_pic || item.vod_pic;
+                const backdropPic = heroBackdrops[key] || posterPic;
+                const hasTmdbBackdrop = Boolean(heroBackdrops[key]);
 
                 const metaParts = [year, typeName, remarks].filter(Boolean);
                 const latestHistory = findLatestHistory(item.siteKey, item.vod_id);
@@ -795,24 +815,34 @@ export function HomePage() {
                     aria-hidden={!isActive}
                     className={`hero-slide ${isActive ? 'active' : ''}`}
                   >
-                    {/* Artwork Layer: HD Landscape Full-Bleed vs Portrait/Low-Res Editorial Stage */}
-                    {isLandscapeHd ? (
+                    {/* Artwork Layer: HD Landscape Full-Bleed (or TMDB 16:9) vs Portrait/Low-Res Editorial Stage */}
+                    {isLandscapeHd || hasTmdbBackdrop ? (
                       <div className="absolute inset-0 overflow-hidden bg-[#0B0D12]">
                         <PosterImage
-                          src={pic}
+                          src={backdropPic}
                           alt={item.vod_name}
                           hideFallbackText
                           loading={idx === 0 ? 'eager' : 'lazy'}
                           className={`w-full h-full object-cover object-[center_22%] ${isActive ? 'hero-bg-drift' : ''}`}
                           onImageLoad={(info) => handleHeroImageLoad(key, info)}
-                          onImageError={() => handleHeroImageError(key)}
+                          onImageError={() => {
+                            if (hasTmdbBackdrop) {
+                              setHeroBackdrops((prev) => {
+                                const next = { ...prev };
+                                delete next[key];
+                                return next;
+                              });
+                            } else {
+                              handleHeroImageError(key);
+                            }
+                          }}
                         />
                       </div>
                     ) : (
                       <div className="hero-portrait-backdrop">
                         <div className="hero-portrait-ambient">
                           <PosterImage
-                            src={pic}
+                            src={posterPic}
                             alt={item.vod_name}
                             hideFallbackText
                             className="w-full h-full object-cover"
@@ -826,7 +856,7 @@ export function HomePage() {
                             style={{ aspectRatio: `${cardAspect}` }}
                           >
                             <PosterImage
-                              src={pic}
+                              src={posterPic}
                               alt={item.vod_name}
                               hideFallbackText
                               loading={idx === 0 ? 'eager' : 'lazy'}
