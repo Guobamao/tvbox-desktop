@@ -1,3 +1,5 @@
+import type { HistoryItem, VodDetail } from '@/types';
+
 export interface AccentOption {
   name: string;
   hex: string;
@@ -77,4 +79,85 @@ export function formatBytes(bytes?: number): string {
     idx++;
   }
   return `${value.toFixed(value >= 100 || idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+export const COMPLETED_RATIO_THRESHOLD = 0.95;
+export const COMPLETED_REMAINING_SEC = 60;
+
+export interface WatchState {
+  validDuration: boolean;
+  progressPct: number;
+  remainingSec: number;
+  epCompleted: boolean;
+  seriesCompleted: boolean;
+  nextEp: { lineIndex: number; epIndex: number; epName: string } | null;
+}
+
+export function analyzeWatchState(item: HistoryItem, detail?: VodDetail | null): WatchState {
+  const duration = Number.isFinite(item.duration) && item.duration > 0 ? item.duration : 0;
+  const rawPos = Number.isFinite(item.position) ? item.position : 0;
+  const validDuration = duration > 0;
+  const clampedPos = validDuration ? Math.max(0, Math.min(rawPos, duration)) : Math.max(0, rawPos);
+  const remainingSec = validDuration ? Math.max(0, duration - clampedPos) : 0;
+  const progressPct = validDuration ? Math.min(100, Math.round((clampedPos / duration) * 100)) : 0;
+
+  const epCompleted =
+    validDuration &&
+    (clampedPos / duration >= COMPLETED_RATIO_THRESHOLD || remainingSec <= COMPLETED_REMAINING_SEC);
+
+  let nextEp: WatchState['nextEp'] = null;
+  let seriesCompleted = epCompleted;
+
+  if (epCompleted && detail && detail.lines.length > 0) {
+    const lineIdx = item.lineIndex >= 0 && item.lineIndex < detail.lines.length ? item.lineIndex : 0;
+    const eps = detail.lines[lineIdx]?.episodes || [];
+    if (item.epIndex >= 0 && item.epIndex + 1 < eps.length) {
+      const next = eps[item.epIndex + 1];
+      nextEp = { lineIndex: lineIdx, epIndex: item.epIndex + 1, epName: next.name };
+      seriesCompleted = false;
+    } else if (eps.length > 0 && item.epIndex < eps.length - 1) {
+      seriesCompleted = false;
+    }
+  }
+
+  return {
+    validDuration,
+    progressPct,
+    remainingSec,
+    epCompleted,
+    seriesCompleted,
+    nextEp,
+  };
+}
+
+export function formatRemainingMinutes(remainingSec: number): string {
+  const mins = Math.max(1, Math.ceil(remainingSec / 60));
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `剩余 ${h} 小时 ${m} 分钟` : `剩余 ${h} 小时`;
+  }
+  return `剩余 ${mins} 分钟`;
+}
+
+export function cleanEpisodeLabel(raw?: string): string {
+  if (!raw) return '正片';
+  const s = raw.trim();
+  if (!s) return '正片';
+  const epMatch = s.match(/(?:第\s*(\d+)\s*[集话期]|[Ee][Pp]?\.?\s*(\d{1,4})\b)/);
+  if (epMatch) {
+    const num = epMatch[1] || epMatch[2];
+    return `第${num.padStart(2, '0')}集`;
+  }
+  const cleaned = s
+    .replace(/\[[^\]]*?\b(?:GB|MB|KB|TB|4K|1080P|720P|HDR|BD|WEB|H\.?26[45]|HEVC)[^\]]*?\]/gi, '')
+    .replace(/\b(?:\d{4}|IMAX|BluRay|BD|BDRip|WEB-DL|WEBRip|HDTV|1080p|2160p|720p|x264|x265|HEVC|HDR10?|DV|AAC|DDP\d\.\d|Atmos)\b/gi, '')
+    .replace(/\.(?:mkv|mp4|avi|ts|rmvb|mov)$/i, '')
+    .replace(/[\[\]()（）._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || /原声|正片|国语|粤语|中字|特效|未删减/i.test(cleaned)) {
+    return '正片';
+  }
+  return cleaned.length > 10 ? '正片' : cleaned;
 }

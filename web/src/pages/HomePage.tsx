@@ -2,24 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
 import { AddSourceModal } from '@/components/AddSourceModal';
+import { ContinueCard } from '@/components/ContinueCard';
 import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
 import { useAppStore } from '@/store/appStore';
 import type {
   CategoryBucket,
-  HistoryGroup,
   HistoryItem,
   HomeSection,
   SourcePresetInfo,
   Vod,
   VodDetail,
 } from '@/types';
-import { formatDuration, formatRelativeTime } from '@/utils/media';
+import { analyzeWatchState } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
 
 const HERO_DETAIL_TIMEOUT_MS = 6000;
-const COMPLETED_RATIO_THRESHOLD = 0.95;
-const COMPLETED_REMAINING_SEC = 60;
 
 const detailCache = new Map<string, VodDetail>();
 const detailInflight = new Map<string, Promise<VodDetail | null>>();
@@ -88,62 +86,6 @@ function fetchDetailCached(siteKey: string, vodId: string): Promise<VodDetail | 
   return task;
 }
 
-interface WatchState {
-  validDuration: boolean;
-  progressPct: number;
-  remainingSec: number;
-  epCompleted: boolean;
-  seriesCompleted: boolean;
-  nextEp: { lineIndex: number; epIndex: number; epName: string } | null;
-}
-
-function analyzeWatchState(item: HistoryItem, detail?: VodDetail | null): WatchState {
-  const duration = Number.isFinite(item.duration) && item.duration > 0 ? item.duration : 0;
-  const rawPos = Number.isFinite(item.position) ? item.position : 0;
-  const validDuration = duration > 0;
-  const clampedPos = validDuration ? Math.max(0, Math.min(rawPos, duration)) : Math.max(0, rawPos);
-  const remainingSec = validDuration ? Math.max(0, duration - clampedPos) : 0;
-  const progressPct = validDuration ? Math.min(100, Math.round((clampedPos / duration) * 100)) : 0;
-
-  const epCompleted =
-    validDuration &&
-    (clampedPos / duration >= COMPLETED_RATIO_THRESHOLD || remainingSec <= COMPLETED_REMAINING_SEC);
-
-  let nextEp: WatchState['nextEp'] = null;
-  let seriesCompleted = epCompleted;
-
-  if (epCompleted && detail && detail.lines.length > 0) {
-    const lineIdx = item.lineIndex >= 0 && item.lineIndex < detail.lines.length ? item.lineIndex : 0;
-    const eps = detail.lines[lineIdx]?.episodes || [];
-    if (item.epIndex >= 0 && item.epIndex + 1 < eps.length) {
-      const next = eps[item.epIndex + 1];
-      nextEp = { lineIndex: lineIdx, epIndex: item.epIndex + 1, epName: next.name };
-      seriesCompleted = false;
-    } else if (eps.length > 0 && item.epIndex < eps.length - 1) {
-      seriesCompleted = false;
-    }
-  }
-
-  return {
-    validDuration,
-    progressPct,
-    remainingSec,
-    epCompleted,
-    seriesCompleted,
-    nextEp,
-  };
-}
-
-function formatRemainingMinutes(remainingSec: number): string {
-  const mins = Math.max(1, Math.ceil(remainingSec / 60));
-  if (mins >= 60) {
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return m > 0 ? `剩余 ${h} 小时 ${m} 分钟` : `剩余 ${h} 小时`;
-  }
-  return `剩余 ${mins} 分钟`;
-}
-
 function sanitizeSynopsis(raw?: string): string {
   if (!raw) return '';
   return raw
@@ -151,28 +93,6 @@ function sanitizeSynopsis(raw?: string): string {
     .replace(/【[^】]+】/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function cleanEpisodeLabel(raw?: string): string {
-  if (!raw) return '正片';
-  const s = raw.trim();
-  if (!s) return '正片';
-  const epMatch = s.match(/(?:第\s*(\d+)\s*[集话期]|[Ee][Pp]?\.?\s*(\d{1,4})\b)/);
-  if (epMatch) {
-    const num = epMatch[1] || epMatch[2];
-    return `第${num.padStart(2, '0')}集`;
-  }
-  const cleaned = s
-    .replace(/\[[^\]]*?\b(?:GB|MB|KB|TB|4K|1080P|720P|HDR|BD|WEB|H\.?26[45]|HEVC)[^\]]*?\]/gi, '')
-    .replace(/\b(?:\d{4}|IMAX|BluRay|BD|BDRip|WEB-DL|WEBRip|HDTV|1080p|2160p|720p|x264|x265|HEVC|HDR10?|DV|AAC|DDP\d\.\d|Atmos)\b/gi, '')
-    .replace(/\.(?:mkv|mp4|avi|ts|rmvb|mov)$/i, '')
-    .replace(/[\[\]()（）._-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned || /原声|正片|国语|粤语|中字|特效|未删减/i.test(cleaned)) {
-    return '正片';
-  }
-  return cleaned.length > 10 ? '正片' : cleaned;
 }
 
 export function HomePage() {
@@ -1082,7 +1002,7 @@ export function HomePage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {continueList.map((group) => (
-              <ContinueWatchingCard
+              <ContinueCard
                 key={group.key}
                 group={group}
                 detail={heroDetails[makeVodKey(group.items[0]?.siteKey || '', group.items[0]?.vodId || '')]}
@@ -1204,102 +1124,6 @@ export function HomePage() {
 
       <ScrollDock subtle />
     </main>
-  );
-}
-
-interface ContinueWatchingCardProps {
-  group: HistoryGroup;
-  detail?: VodDetail;
-  onPlay: (latest: HistoryItem, detail?: VodDetail) => void;
-}
-
-function ContinueWatchingCard({ group, detail, onPlay }: ContinueWatchingCardProps) {
-  const latest = group.items[0];
-  if (!latest) return null;
-
-  const state = analyzeWatchState(latest, detail);
-  const isCompletedCard = state.seriesCompleted;
-  const hasNextEp = state.nextEp !== null;
-
-  const hoverLabel = hasNextEp ? '播放下一集' : isCompletedCard ? '重新观看' : '继续播放';
-
-  const relTime = formatRelativeTime(latest.updatedAt);
-
-  const cleanEp = cleanEpisodeLabel(latest.epName);
-  const cleanNextEp = state.nextEp ? cleanEpisodeLabel(state.nextEp.epName) : '';
-  const statusText = hasNextEp
-    ? [`下一集 · ${cleanNextEp}`, relTime].filter(Boolean).join(' · ')
-    : isCompletedCard
-      ? [cleanEp, '已看完', relTime].filter(Boolean).join(' · ')
-      : state.validDuration
-        ? [cleanEp, formatRemainingMinutes(state.remainingSec), relTime].filter(Boolean).join(' · ')
-        : [cleanEp, latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : '', relTime]
-            .filter(Boolean)
-            .join(' · ');
-
-  return (
-    <article
-      role="button"
-      tabIndex={0}
-      className="continue-card aspect-video focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-      onClick={() => onPlay(latest, detail)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onPlay(latest, detail);
-        }
-      }}
-    >
-      <PosterImage
-        src={group.pic || latest.pic}
-        alt={group.name}
-        hideFallbackText
-        className="continue-art w-full h-full object-cover object-[center_24%]"
-      />
-      <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/32 to-black/10" />
-
-      {/* Top-Right Status Badge */}
-      {isCompletedCard && (
-        <div className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white/90 bg-white/16 backdrop-blur-md border border-white/18">
-          已看完
-        </div>
-      )}
-      {hasNextEp && (
-        <div className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white/95 bg-black/50 backdrop-blur-md border border-white/18">
-          上集已看完
-        </div>
-      )}
-
-      {/* Hover Play Entry */}
-      <div className="continue-play-overlay absolute inset-0 flex items-center justify-center pointer-events-none">
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/92 text-[#0B0D12] text-[12.5px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.42)]">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M6 4l15 8-15 8V4z" />
-          </svg>
-          <span>{hoverLabel}</span>
-        </div>
-      </div>
-
-      {/* Bottom Info & Progress */}
-      <div className="absolute left-3.5 right-3.5 bottom-3.5">
-        <div className="text-[14.5px] font-semibold text-white truncate drop-shadow-sm">
-          {group.name}
-        </div>
-        <div className="text-[12px] text-white/75 mt-0.5 truncate">{statusText}</div>
-      </div>
-
-      {state.validDuration && (
-        <div className="absolute left-0 right-0 bottom-0 h-[3px] bg-white/18">
-          <div
-            className="h-full transition-all duration-300"
-            style={{
-              width: isCompletedCard ? '100%' : hasNextEp ? '100%' : `${state.progressPct}%`,
-              background: isCompletedCard ? 'rgba(255, 255, 255, 0.45)' : 'var(--accent)',
-            }}
-          />
-        </div>
-      )}
-    </article>
   );
 }
 

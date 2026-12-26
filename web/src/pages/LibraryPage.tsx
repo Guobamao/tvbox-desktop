@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/api/tauri';
+import { ContinueCard } from '@/components/ContinueCard';
 import { EmptyState } from '@/components/EmptyState';
 import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
 import { SearchInput } from '@/components/SearchInput';
 import { useAppStore } from '@/store/appStore';
-import { formatDuration, formatRelativeTime } from '@/utils/media';
+import { analyzeWatchState, formatRelativeTime } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
 
 export function LibraryPage() {
@@ -51,30 +52,11 @@ export function LibraryPage() {
     return list;
   }, [library.favorites, favSiteFilter, favSort, q]);
 
-  const analyzeHistory = (position: number, duration: number) => {
-    const validDur = Number.isFinite(duration) && duration > 0;
-    const clampedPos = validDur ? Math.max(0, Math.min(position, duration)) : Math.max(0, position);
-    const remainingSec = validDur ? Math.max(0, duration - clampedPos) : 0;
-    const pct = validDur ? Math.min(100, Math.round((clampedPos / duration) * 100)) : 0;
-    const completed = validDur && (clampedPos / duration >= 0.95 || remainingSec <= 60);
-    return { validDur, clampedPos, remainingSec, pct, completed };
-  };
-
-  const formatRemaining = (sec: number) => {
-    const mins = Math.max(1, Math.ceil(sec / 60));
-    if (mins >= 60) {
-      const h = Math.floor(mins / 60);
-      const m = mins % 60;
-      return m > 0 ? `剩余 ${h} 小时 ${m} 分钟` : `剩余 ${h} 小时`;
-    }
-    return `剩余 ${mins} 分钟`;
-  };
-
   const historyCounts = useMemo(() => {
     let completed = 0;
     for (const g of library.history || []) {
       const latest = g.items[0];
-      if (latest && analyzeHistory(latest.position, latest.duration).completed) completed++;
+      if (latest && analyzeWatchState(latest).epCompleted) completed++;
     }
     const total = (library.history || []).length;
     return { total, completed, watching: total - completed };
@@ -86,7 +68,7 @@ export function LibraryPage() {
       list = list.filter((g) => {
         const latest = g.items[0];
         if (!latest) return false;
-        const done = analyzeHistory(latest.position, latest.duration).completed;
+        const done = analyzeWatchState(latest).epCompleted;
         return historyFilter === 'completed' ? done : !done;
       });
     }
@@ -366,132 +348,38 @@ export function LibraryPage() {
         )
       ) : filteredHistory.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {filteredHistory.map((group) => {
-            const latest = group.items[0];
-            if (!latest) return null;
-            const st = analyzeHistory(latest.position, latest.duration);
-            const subline = st.completed
-              ? [latest.epName, '已看完', formatRelativeTime(latest.updatedAt)].filter(Boolean).join(' · ')
-              : st.validDur
-                ? [latest.epName, formatRemaining(st.remainingSec), formatRelativeTime(latest.updatedAt)]
-                    .filter(Boolean)
-                    .join(' · ')
-                : [
-                    latest.epName,
-                    latest.position > 0 ? `已看 ${formatDuration(latest.position)}` : '',
-                    formatRelativeTime(latest.updatedAt),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-
-            const handleOpenPlay = async () => {
-              if (st.completed) {
-                try {
-                  await api.historyRecord({
-                    siteKey: latest.siteKey,
-                    siteName: latest.siteName,
-                    vodId: latest.vodId,
-                    name: latest.name,
-                    pic: latest.pic,
-                    lineIndex: latest.lineIndex,
-                    epIndex: latest.epIndex,
-                    epName: latest.epName,
-                    position: 0,
-                    duration: latest.duration,
-                  });
-                  await refreshLibrary();
-                } catch {
-                  // ignore persistence error and proceed to playback
-                }
-              }
-              navigate(
-                `/player/${encodeURIComponent(latest.siteKey)}/${encodeURIComponent(latest.vodId)}?line=${latest.lineIndex}&ep=${latest.epIndex}`,
-              );
-            };
-
-            return (
-              <article
-                key={group.key}
-                role="button"
-                tabIndex={0}
-                className="continue-card group aspect-video focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                onClick={() => void handleOpenPlay()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    void handleOpenPlay();
+          {filteredHistory.map((group) => (
+            <ContinueCard
+              key={group.key}
+              group={group}
+              showSourceCount
+              onRemove={(key) => void handleRemoveHistoryGroup(key)}
+              onPlay={async (latest) => {
+                if (analyzeWatchState(latest).epCompleted) {
+                  try {
+                    await api.historyRecord({
+                      siteKey: latest.siteKey,
+                      siteName: latest.siteName,
+                      vodId: latest.vodId,
+                      name: latest.name,
+                      pic: latest.pic,
+                      lineIndex: latest.lineIndex,
+                      epIndex: latest.epIndex,
+                      epName: latest.epName,
+                      position: 0,
+                      duration: latest.duration,
+                    });
+                    await refreshLibrary();
+                  } catch {
+                    // ignore persistence error and proceed to playback
                   }
-                }}
-              >
-                <PosterImage
-                  src={group.pic || latest.pic}
-                  alt={group.name}
-                  hideFallbackText
-                  className="continue-art w-full h-full object-cover object-[center_24%]"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/32 to-black/10" />
-
-                {/* Top-Left Badges */}
-                <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 pointer-events-none">
-                  {st.completed && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white/95 bg-white/18 backdrop-blur-md border border-white/18">
-                      已看完
-                    </span>
-                  )}
-                  {group.items.length > 1 && (
-                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium text-white/90 bg-black/50 backdrop-blur-md border border-white/12">
-                      {group.items.length} 个来源
-                    </span>
-                  )}
-                </div>
-
-                {/* Top-Right Remove Button */}
-                <button
-                  type="button"
-                  title="移除记录"
-                  aria-label={`移除 ${group.name} 观看记录`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleRemoveHistoryGroup(group.key);
-                  }}
-                  className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/45 hover:bg-red-500/85 text-white/85 hover:text-white flex items-center justify-center backdrop-blur-md opacity-70 group-hover:opacity-100 transition-all cursor-pointer"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-
-                {/* Hover Play Entry */}
-                <div className="continue-play-overlay absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/92 text-[#0B0D12] text-[12.5px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.42)]">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M6 4l15 8-15 8V4z" />
-                    </svg>
-                    <span>{st.completed ? '重新观看' : '继续播放'}</span>
-                  </div>
-                </div>
-
-                {/* Bottom Info & Progress */}
-                <div className="absolute left-3.5 right-3.5 bottom-3.5">
-                  <div className="text-[14.5px] font-semibold text-white truncate drop-shadow-sm">
-                    {group.name}
-                  </div>
-                  <div className="text-[12px] text-white/75 mt-0.5 truncate">{subline}</div>
-                </div>
-                {st.validDur && (
-                  <div className="absolute left-0 right-0 bottom-0 h-[3px] bg-white/18">
-                    <div
-                      className="h-full transition-all duration-300"
-                      style={{
-                        width: st.completed ? '100%' : `${st.pct}%`,
-                        background: st.completed ? 'rgba(255, 255, 255, 0.45)' : 'var(--accent)',
-                      }}
-                    />
-                  </div>
-                )}
-              </article>
-            );
-          })}
+                }
+                navigate(
+                  `/player/${encodeURIComponent(latest.siteKey)}/${encodeURIComponent(latest.vodId)}?line=${latest.lineIndex}&ep=${latest.epIndex}`,
+                );
+              }}
+            />
+          ))}
         </div>
       ) : (
         <EmptyState
