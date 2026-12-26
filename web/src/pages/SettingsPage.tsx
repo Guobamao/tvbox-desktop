@@ -351,7 +351,7 @@ export function SettingsPage() {
                     <span className="text-[14px] font-medium">已探测外部播放器</span>
                     <span
                       className="px-2 py-0.5 rounded-full text-[11px] font-medium"
-                      style={{ background: 'rgba(16,185,129,0.14)', color: '#34D399' }}
+                      style={{ background: 'var(--success-soft)', color: 'var(--success-text)' }}
                     >
                       {players.length > 0 ? players.map((p) => p.name).join(' · ') : '未检测到常见播放器'}
                     </span>

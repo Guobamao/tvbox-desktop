@@ -38,9 +38,9 @@ function StatusPill({ acc }: { acc: NetdiskAccountStatus }) {
     return (
       <span
         className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0"
-        style={{ background: 'rgba(16,185,129,0.14)', color: '#34D399' }}
+        style={{ background: 'var(--success-soft)', color: 'var(--success-text)' }}
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--success)' }} />
         已登录
       </span>
     );
@@ -49,9 +49,9 @@ function StatusPill({ acc }: { acc: NetdiskAccountStatus }) {
     return (
       <span
         className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0"
-        style={{ background: 'rgba(245,158,11,0.14)', color: '#FBBF24' }}
+        style={{ background: 'var(--warn-soft)', color: 'var(--warn-text)' }}
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--warn)' }} />
         已过期
       </span>
     );
@@ -386,7 +386,7 @@ export function NetdiskPage() {
               在线 {onlineList.length} / {supportedAccounts.length}
             </span>
             {expiredCount > 0 ? (
-              <span className="text-[12px] font-medium text-amber-400">{expiredCount} 个需续期</span>
+              <span className="text-[12px] font-medium" style={{ color: 'var(--warn-text)' }}>{expiredCount} 个需续期</span>
             ) : (
               <span className="text-[12px] font-normal" style={{ color: 'var(--text-secondary)' }}>
                 运行正常
@@ -459,7 +459,7 @@ export function NetdiskPage() {
                 <div className="w-full h-[3px] rounded-full overflow-hidden" style={{ background: 'var(--progress-track)' }}>
                   <div
                     className="h-full rounded-full"
-                    style={{ width: `${pct}%`, background: acc.expired ? '#F59E0B' : 'var(--accent)' }}
+                    style={{ width: `${pct}%`, background: acc.expired ? 'var(--warn)' : 'var(--accent)' }}
                   />
                 </div>
               </article>

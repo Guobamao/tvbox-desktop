@@ -161,7 +161,8 @@ export function SearchPage() {
             <button
               type="button"
               onClick={() => void handleCancelSearch()}
-              className="text-[13.5px] font-medium shrink-0 px-1.5 text-red-400 hover:opacity-80 cursor-pointer"
+              className="text-[13.5px] font-medium shrink-0 px-1.5 hover:opacity-80 cursor-pointer"
+              style={{ color: 'var(--danger-text)' }}
             >
               停止
             </button>

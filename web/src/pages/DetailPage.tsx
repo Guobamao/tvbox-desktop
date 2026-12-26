@@ -482,7 +482,7 @@ export function DetailPage() {
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 mb-5 text-[13.5px]">
               {scoreText && (
                 <span className="inline-flex items-baseline gap-1 mr-1">
-                  <span className="text-amber-400 text-[13px]">★</span>
+                  <span className="text-[13px]" style={{ color: 'var(--warn)' }}>★</span>
                   <span className="text-[20px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                     {scoreText}
                   </span>
@@ -646,7 +646,7 @@ export function DetailPage() {
         {detail.netdiskNotices && detail.netdiskNotices.length > 0 && (
           <div
             className="mb-8 px-4 py-3 rounded-2xl text-[13px] flex flex-wrap items-center justify-between gap-3"
-            style={{ background: 'rgba(245, 158, 11, 0.10)', border: '1px solid rgba(245, 158, 11, 0.24)', color: '#F59E0B' }}
+            style={{ background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-text)' }}
           >
             <span>{detail.netdiskNotices[0]}</span>
             <button
@@ -699,7 +699,7 @@ export function DetailPage() {
                                 ? 'var(--text-muted)'
                                 : isActive
                                   ? 'var(--accent)'
-                                  : '#22C55E',
+                                  : 'var(--success)',
                             }}
                           />
                           <span>{line.name}</span>

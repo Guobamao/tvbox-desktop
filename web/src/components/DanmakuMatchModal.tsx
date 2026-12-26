@@ -269,7 +269,7 @@ export function DanmakuMatchModal({
           </button>
         </div>
 
-        {error && <div className="mt-2.5 text-[12px] text-red-400">{error}</div>}
+        {error && <div className="mt-2.5 text-[12px]" style={{ color: 'var(--danger-text)' }}>{error}</div>}
 
         <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4" style={{ borderTop: '1px solid var(--border-subtle)' }}>
           <button

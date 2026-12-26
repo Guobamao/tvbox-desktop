@@ -2,9 +2,9 @@ import { useLocation } from 'react-router-dom';
 import { useAppStore, type ToastVariant } from '@/store/appStore';
 
 const VARIANT_META: Record<ToastVariant, { color: string; bg: string }> = {
-  success: { color: '#34D399', bg: 'rgba(16, 185, 129, 0.16)' },
-  error: { color: '#F87171', bg: 'rgba(239, 68, 68, 0.16)' },
-  warning: { color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.16)' },
+  success: { color: 'var(--success-text)', bg: 'var(--success-soft)' },
+  error: { color: 'var(--danger-text)', bg: 'var(--danger-soft)' },
+  warning: { color: 'var(--warn-text)', bg: 'var(--warn-soft)' },
   info: { color: 'var(--accent-text)', bg: 'var(--accent-soft)' },
 };
 

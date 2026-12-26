@@ -100,6 +100,17 @@
   --hero-fade-mid: rgba(11, 13, 18, 0.62);
   --hero-fade-bot: #0B0D12;
   --ambient-glow: radial-gradient(ellipse 75% 38% at 50% -10%, rgba(var(--accent-rgb), 0.10), transparent 72%);
+  --success: #10B981;
+  --success-text: #34D399;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --warn: #F59E0B;
+  --warn-text: #FBBF24;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --warn-border: rgba(245, 158, 11, 0.28);
+  --danger: #EF4444;
+  --danger-text: #F87171;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.28);
 }
 
 [data-theme="light"] {
@@ -141,6 +152,17 @@
   --hero-fade-bot: #F5F6F8;
   --accent-text: var(--accent);
   --ambient-glow: radial-gradient(ellipse 75% 38% at 50% -10%, rgba(var(--accent-rgb), 0.06), transparent 72%);
+  --success: #059669;
+  --success-text: #047857;
+  --success-soft: rgba(5, 150, 105, 0.11);
+  --warn: #D97706;
+  --warn-text: #B45309;
+  --warn-soft: rgba(217, 119, 6, 0.11);
+  --warn-border: rgba(217, 119, 6, 0.26);
+  --danger: #DC2626;
+  --danger-text: #B91C1C;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --danger-border: rgba(220, 38, 38, 0.24);
 }
 
 * {
@@ -605,9 +627,9 @@ html.theme-animating span {
 }
 
 .frosted-btn.danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.14);
-  color: #F87171;
-  border-color: rgba(239, 68, 68, 0.28);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
 }
 
 .hero-wrapper {

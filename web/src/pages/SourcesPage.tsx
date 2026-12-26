@@ -34,9 +34,9 @@ function SourceStatusBadge({ src, syncing }: { src: ConfigSource; syncing: boole
     return (
       <span
         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
-        style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#F87171' }}
+        style={{ background: 'var(--danger-soft)', color: 'var(--danger-text)' }}
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--danger)' }} />
         同步失败
       </span>
     );
@@ -45,9 +45,9 @@ function SourceStatusBadge({ src, syncing }: { src: ConfigSource; syncing: boole
     return (
       <span
         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
-        style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#34D399' }}
+        style={{ background: 'var(--success-soft)', color: 'var(--success-text)' }}
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--success)' }} />
         已连接
       </span>
     );
@@ -439,7 +439,7 @@ export function SourcesPage() {
                       {src.url}
                     </div>
                     {src.error && (
-                      <div className="text-[11.5px] text-red-400 mt-1 truncate">
+                      <div className="text-[11.5px] mt-1 truncate" style={{ color: 'var(--danger-text)' }}>
                         错误：{src.error}
                       </div>
                     )}
@@ -556,14 +556,14 @@ export function SourcesPage() {
                   </div>
                   <div className="text-[12px] mt-0.5 flex flex-wrap items-center gap-2" style={{ color: 'var(--text-muted)' }}>
                     <span>{site.sourceName}</span>
-                    {site.unsupported && <span className="text-amber-400">· {site.unsupported}</span>}
+                    {site.unsupported && <span style={{ color: 'var(--warn-text)' }}>· {site.unsupported}</span>}
                     {isTesting ? (
                       <span style={{ color: 'var(--accent-text)' }}>· 正在检测连通性...</span>
                     ) : (
                       testRes && (
                         <span
                           className="font-mono"
-                          style={{ color: testRes.ok ? '#34D399' : '#F87171' }}
+                          style={{ color: testRes.ok ? 'var(--success-text)' : 'var(--danger-text)' }}
                         >
                           · {testRes.ok ? `连通 ${testRes.ms}ms` : testRes.message}
                         </span>
