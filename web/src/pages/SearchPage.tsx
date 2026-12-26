@@ -148,7 +148,7 @@ export function SearchPage() {
                 setSearchState({ keyword: '' });
                 inputRef.current?.focus();
               }}
-              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 hover:bg-white/15 cursor-pointer"
+              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--win-btn-hover)] cursor-pointer"
               style={{ color: 'var(--text-secondary)' }}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
@@ -228,7 +228,7 @@ export function SearchPage() {
               <button
                 type="button"
                 onClick={() => void runSearch()}
-                className="inline-flex items-center gap-1.5 text-[12.5px] font-medium px-2.5 py-1 rounded-full hover:bg-white/10 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-medium px-2.5 py-1 rounded-full hover:bg-[var(--win-btn-hover)] cursor-pointer"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 重搜
@@ -297,8 +297,25 @@ export function SearchPage() {
             {flatVods.map((vod, idx) => (
               <VodCard
                 key={`${vod.siteKey}::${vod.vod_id}::${idx}`}
-                vod={vod}
-                showSite
+                pic={vod.vod_pic}
+                title={vod.vod_name}
+                remarks={vod.vod_remarks}
+                score={vod.vod_score}
+                meta={
+                  <div className="mt-1 flex items-center justify-between gap-2 px-0.5">
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[11px] truncate max-w-[75%]"
+                      style={{ background: 'var(--chip-bg)', color: 'var(--text-secondary)' }}
+                    >
+                      {vod.siteName}
+                    </span>
+                    {vod.vod_year && (
+                      <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                        {vod.vod_year}
+                      </span>
+                    )}
+                  </div>
+                }
                 onClick={() =>
                   navigate(`/detail/${encodeURIComponent(vod.siteKey)}/${encodeURIComponent(vod.vod_id)}`, {
                     state: { vod },

@@ -3,9 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/api/tauri';
 import { ContinueCard } from '@/components/ContinueCard';
 import { EmptyState } from '@/components/EmptyState';
-import { PosterImage } from '@/components/PosterImage';
 import { ScrollDock } from '@/components/ScrollDock';
 import { SearchInput } from '@/components/SearchInput';
+import { VodCard } from '@/components/VodCard';
 import { useAppStore } from '@/store/appStore';
 import { analyzeWatchState, formatRelativeTime } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
@@ -251,66 +251,23 @@ export function LibraryPage() {
               const openDetail = () =>
                 navigate(`/detail/${encodeURIComponent(fav.siteKey)}/${encodeURIComponent(fav.vodId)}`);
               return (
-                <article key={`${fav.siteKey}::${fav.vodId}`} className="home-poster-card">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    className="home-poster-frame focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                    onClick={openDetail}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openDetail();
-                      }
-                    }}
-                  >
-                    <PosterImage src={fav.pic} alt={fav.name} className="home-poster-art" />
-                    {fav.remarks && (
-                      <div className="absolute top-2.5 left-2.5 max-w-[68%] truncate px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white/95 bg-black/58 backdrop-blur-md pointer-events-none">
-                        {fav.remarks}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      title="取消收藏"
-                      aria-label={`取消收藏 ${fav.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleRemoveFav(fav.siteKey, fav.vodId);
-                      }}
-                      className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/50 hover:bg-red-500/85 text-white/90 flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
-                        <path d="M18 6L6 18M6 6l12 12" />
-                      </svg>
-                    </button>
-
-                    {/* Hover Detail Entry */}
-                    <div className="home-poster-actions">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openDetail();
-                        }}
-                        className="flex-1 inline-flex items-center justify-center h-8 rounded-full bg-white text-[#0B0D12] hover:bg-white/90 text-[12px] font-semibold transition-colors cursor-pointer"
-                      >
-                        查看详情
-                      </button>
+                <VodCard
+                  key={`${fav.siteKey}::${fav.vodId}`}
+                  pic={fav.pic}
+                  title={fav.name}
+                  remarks={fav.remarks}
+                  detailLabel="查看详情"
+                  onClick={openDetail}
+                  onRemove={() => void handleRemoveFav(fav.siteKey, fav.vodId)}
+                  removeTitle="取消收藏"
+                  removeLabel={`取消收藏 ${fav.name}`}
+                  meta={
+                    <div className="mt-0.5 flex items-center justify-between gap-2 px-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                      <span className="truncate">{fav.siteName}</span>
+                      <span className="shrink-0">{formatRelativeTime(fav.addedAt)}</span>
                     </div>
-                  </div>
-                  <h3
-                    className="mt-2.5 text-[13.5px] font-medium truncate px-0.5 cursor-pointer"
-                    style={{ color: 'var(--text-primary)' }}
-                    onClick={openDetail}
-                  >
-                    {fav.name}
-                  </h3>
-                  <div className="mt-0.5 flex items-center justify-between gap-2 px-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                    <span className="truncate">{fav.siteName}</span>
-                    <span className="shrink-0">{formatRelativeTime(fav.addedAt)}</span>
-                  </div>
-                </article>
+                  }
+                />
               );
             })}
           </div>

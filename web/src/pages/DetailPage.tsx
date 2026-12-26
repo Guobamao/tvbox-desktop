@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
+import { EmptyState } from '@/components/EmptyState';
 import { PosterImage } from '@/components/PosterImage';
 import { useAppStore } from '@/store/appStore';
 import type { Line, PlayerInfo, Vod, VodDetail } from '@/types';
@@ -420,18 +421,19 @@ export function DetailPage() {
 
   if (error || !detail) {
     return (
-      <main className="relative z-10 min-h-full flex flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="text-[17px] font-semibold mb-2">加载影片详情失败</div>
-        <p className="text-[13.5px] mb-6 max-w-md" style={{ color: 'var(--text-secondary)' }}>
-          {error || '未找到对应影片信息'}
-        </p>
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="detail-action-btn primary"
-        >
-          返回上一页
-        </button>
+      <main className="relative z-10 min-h-full flex items-center justify-center px-6">
+        <EmptyState
+          icon={
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          }
+          title="加载影片详情失败"
+          description={error || '未找到对应影片信息'}
+          actions={[{ label: '返回上一页', primary: true, onClick: () => navigate(-1) }]}
+        />
       </main>
     );
   }
@@ -623,7 +625,7 @@ export function DetailPage() {
                           key={p.path || p.name}
                           type="button"
                           onClick={() => void handleExternalPlay()}
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-[var(--win-btn-hover)] cursor-pointer"
                         >
                           <span className="truncate">{p.name}</span>
                           <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
@@ -635,7 +637,7 @@ export function DetailPage() {
                       <button
                         type="button"
                         onClick={() => void handleExternalPlay()}
-                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-[var(--win-btn-hover)] cursor-pointer"
                       >
                         <span>默认外部播放器</span>
                         <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -647,7 +649,7 @@ export function DetailPage() {
                     <button
                       type="button"
                       onClick={() => void handleCopyUrl()}
-                      className="w-full text-left px-3 py-2 rounded-xl text-[13px] hover:bg-white/10 cursor-pointer"
+                      className="w-full text-left px-3 py-2 rounded-xl text-[13px] hover:bg-[var(--win-btn-hover)] cursor-pointer"
                       style={{ color: 'var(--accent-text)' }}
                     >
                       复制播放直链
@@ -753,7 +755,7 @@ export function DetailPage() {
                 <button
                   type="button"
                   onClick={handleLocateContinue}
-                  className="px-3 py-1.5 rounded-full text-[12.5px] font-medium hover:bg-white/10 transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-full text-[12.5px] font-medium hover:bg-[var(--win-btn-hover)] transition-colors cursor-pointer"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   定位续播 · {historyItem.epName}
@@ -858,9 +860,17 @@ export function DetailPage() {
               })}
             </div>
           ) : (
-            <div className="py-14 text-center text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
-              当前线路暂无可播剧集
-            </div>
+            <EmptyState
+              compact
+              icon={
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M10 9l5 3-5 3V9z" />
+                </svg>
+              }
+              title="当前线路暂无可播剧集"
+              description="可尝试切换上方其他播放线路"
+            />
           )}
         </section>
       </div>

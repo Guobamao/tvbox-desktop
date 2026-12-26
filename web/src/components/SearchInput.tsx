@@ -40,7 +40,7 @@ export function SearchInput({
           title="清空"
           aria-label="清空"
           onClick={() => onChange('')}
-          className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/15 shrink-0 cursor-pointer transition-colors"
+          className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--win-btn-hover)] shrink-0 cursor-pointer transition-colors"
           style={{ color: 'var(--text-secondary)' }}
         >
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">

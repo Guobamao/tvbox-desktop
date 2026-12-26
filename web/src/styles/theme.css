@@ -184,7 +184,6 @@ html.theme-animating .frosted-btn,
 html.theme-animating .win-ctrl,
 html.theme-animating .player-icon-btn,
 html.theme-animating .continue-card,
-html.theme-animating .home-poster-frame,
 html.theme-animating .poster-frame,
 html.theme-animating .detail-poster,
 html.theme-animating .detail-line-card,
@@ -878,16 +877,25 @@ html.theme-animating span {
   transform: translateY(0) scale(1);
 }
 
-.home-poster-card {
+.poster-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--grid-gap);
+}
+
+@media (max-width: 1200px) { .poster-grid-6 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 768px) { .poster-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } }
+
+.poster-card {
   position: relative;
   display: flex;
   flex-direction: column;
 }
 
-.home-poster-frame {
+.poster-frame {
   position: relative;
   aspect-ratio: 2 / 3;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -896,13 +904,13 @@ html.theme-animating span {
   cursor: pointer;
 }
 
-.home-poster-card:hover .home-poster-frame,
-.home-poster-card:focus-within .home-poster-frame {
+.poster-card:hover .poster-frame,
+.poster-card:focus-within .poster-frame {
   box-shadow: var(--shadow-card-hover);
   border-color: var(--border-strong);
 }
 
-.home-poster-art {
+.poster-art {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -911,12 +919,12 @@ html.theme-animating span {
   will-change: transform;
 }
 
-.home-poster-card:hover .home-poster-art,
-.home-poster-card:focus-within .home-poster-art {
+.poster-card:hover .poster-art,
+.poster-card:focus-within .poster-art {
   transform: scale(1.045);
 }
 
-.home-poster-actions {
+.poster-actions {
   position: absolute;
   inset: auto 0 0 0;
   padding: 36px 10px 10px 10px;
@@ -930,51 +938,11 @@ html.theme-animating span {
   transition: opacity 0.22s var(--ease-apple), transform 0.22s var(--ease-apple);
 }
 
-.home-poster-card:hover .home-poster-actions,
-.home-poster-card:focus-within .home-poster-actions {
+.poster-card:hover .poster-actions,
+.poster-card:focus-within .poster-actions {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
-}
-
-.poster-grid-6 {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--grid-gap);
-}
-
-@media (max-width: 1200px) { .poster-grid-6 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 768px) { .poster-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } }
-
-.poster-card {
-  cursor: pointer;
-}
-
-.poster-frame {
-  position: relative;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-ambient);
-  transition: box-shadow var(--dur-hover) var(--ease-apple), border-color var(--dur-hover) var(--ease-apple);
-}
-
-.poster-card:hover .poster-frame,
-.poster-card:focus-within .poster-frame {
-  box-shadow: var(--shadow-card-hover);
-  border-color: var(--border-strong);
-}
-
-.poster-art {
-  transition: transform 220ms var(--ease-apple);
-  will-change: transform;
-}
-
-.poster-card:hover .poster-art,
-.poster-card:focus-within .poster-art {
-  transform: scale(1.045);
 }
 
 .filter-pill {

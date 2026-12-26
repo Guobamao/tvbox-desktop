@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { api, isTauriRuntime } from '@/api/tauri';
 import { AddSourceModal } from '@/components/AddSourceModal';
 import { ContinueCard } from '@/components/ContinueCard';
-import { PosterImage } from '@/components/PosterImage';
+import { EmptyState } from '@/components/EmptyState';
 import { ScrollDock } from '@/components/ScrollDock';
+import { VodCard } from '@/components/VodCard';
 import { useAppStore } from '@/store/appStore';
 import type {
   CategoryBucket,
@@ -16,6 +17,7 @@ import type {
 } from '@/types';
 import { analyzeWatchState } from '@/utils/media';
 import { useScrollMemory } from '@/utils/useScrollMemory';
+import { HomeHero } from './home/HomeHero';
 
 const HERO_DETAIL_TIMEOUT_MS = 6000;
 
@@ -693,318 +695,34 @@ export function HomePage() {
   return (
     <main className="relative z-10 w-full pb-20">
       {/* Apple TV Style Full-Width Immersive Hero Carousel */}
-      <section
-        className="hero-wrapper"
-        onMouseEnter={() => setHeroPaused(true)}
-        onMouseLeave={() => setHeroPaused(false)}
-      >
-        <div className="hero-container">
-          {heroItems.length > 0 ? (
-            <>
-              {heroItems.map((item, idx) => {
-                const key = makeVodKey(item.siteKey, item.vod_id);
-                const isActive = idx === safeHeroIdx;
-                const detail = heroDetails[key];
-                const media = heroMedia[key];
-                const isLandscapeHd = media?.mode === 'landscape-hd';
-                const isFailed = media?.mode === 'failed';
-                const cardAspect =
-                  media?.ratio && media.ratio > 0.45 && media.ratio < 1.85 ? media.ratio : 2 / 3;
-
-                const year = detail?.vod_year || item.vod_year;
-                const typeName = detail?.type_name || item.type_name;
-                const rawScore = detail?.vod_score || item.vod_score;
-                const score = rawScore && rawScore !== '0' && rawScore !== '0.0' ? rawScore : '';
-                const remarks = detail?.vod_remarks || item.vod_remarks;
-                const synopsis = sanitizeSynopsis(detail?.vod_content);
-                const posterPic = detail?.vod_pic || item.vod_pic;
-                const tmdbBackdrop = heroBackdrops[key];
-                const tmdbReady = Boolean(tmdbBackdrop && heroBackdropsReady[key]);
-
-                const metaParts = [year, typeName, remarks].filter(Boolean);
-                const latestHistory = findLatestHistory(item.siteKey, item.vod_id);
-                const watchState = latestHistory ? analyzeWatchState(latestHistory, detail) : null;
-                const playLabel = watchState?.nextEp
-                  ? '播放下一集'
-                  : watchState && !watchState.epCompleted && latestHistory
-                    ? '继续播放'
-                    : '立即播放';
-
-                return (
-                  <div
-                    key={key}
-                    aria-hidden={!isActive}
-                    className={`hero-slide ${isActive ? 'active' : ''}`}
-                  >
-                    {/* Base Artwork Layer (stays visible until TMDB 16:9 still finishes loading) */}
-                    {isLandscapeHd ? (
-                      <div className={`absolute inset-0 overflow-hidden bg-[#0B0D12] hero-base-fade ${tmdbReady ? 'is-replaced' : ''}`}>
-                        <PosterImage
-                          src={posterPic}
-                          alt={item.vod_name}
-                          hideFallbackText
-                          loading={idx === 0 ? 'eager' : 'lazy'}
-                          className={`w-full h-full object-cover object-[center_22%] ${isActive ? 'hero-bg-drift' : ''}`}
-                          onImageLoad={(info) => handleHeroImageLoad(key, info)}
-                          onImageError={() => handleHeroImageError(key)}
-                        />
-                      </div>
-                    ) : (
-                      <div className={`hero-portrait-backdrop hero-base-fade ${tmdbReady ? 'is-replaced' : ''}`}>
-                        <div className="hero-portrait-ambient">
-                          <PosterImage
-                            src={posterPic}
-                            alt={item.vod_name}
-                            hideFallbackText
-                            className="w-full h-full object-cover"
-                            loading={idx === 0 ? 'eager' : 'lazy'}
-                          />
-                        </div>
-                        <div className="hero-portrait-vignette" />
-                        {!isFailed && (
-                          <div
-                            className={`hero-portrait-poster-wrap ${isActive ? 'hero-bg-drift' : ''}`}
-                            style={{ aspectRatio: `${cardAspect}` }}
-                          >
-                            <PosterImage
-                              src={posterPic}
-                              alt={item.vod_name}
-                              hideFallbackText
-                              loading={idx === 0 ? 'eager' : 'lazy'}
-                              className="w-full h-full object-cover"
-                              onImageLoad={(info) => handleHeroImageLoad(key, info)}
-                              onImageError={() => handleHeroImageError(key)}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* TMDB 16:9 Crossfade Layer (fades in smoothly only after image decode completes) */}
-                    {tmdbBackdrop && (
-                      <div className={`hero-tmdb-layer ${tmdbReady ? 'is-ready' : ''}`}>
-                        <PosterImage
-                          key={tmdbBackdrop}
-                          src={tmdbBackdrop}
-                          alt={item.vod_name}
-                          hideFallbackText
-                          loading={idx === 0 ? 'eager' : 'lazy'}
-                          className={`w-full h-full object-cover object-[center_22%] ${isActive ? 'hero-bg-drift' : ''}`}
-                          onImageLoad={() => {
-                            setHeroBackdropsReady((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
-                          }}
-                          onImageError={() => {
-                            setHeroBackdrops((prev) => {
-                              const next = { ...prev };
-                              delete next[key];
-                              return next;
-                            });
-                            setHeroBackdropsReady((prev) => {
-                              const next = { ...prev };
-                              delete next[key];
-                              return next;
-                            });
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {/* Dual Stacked Gradient Fade Layers (smooth opacity crossfade on theme switch) */}
-                    <div className="hero-fade hero-fade-dark" />
-                    <div className="hero-fade hero-fade-light" />
-
-                    {/* Editorial Foreground Content */}
-                    <div className="absolute inset-0 z-10 flex flex-col justify-end px-6 lg:px-12 pb-10 lg:pb-12 pointer-events-none">
-                      <div className="max-w-[560px] pointer-events-auto">
-                        {/* Meta Row: Score + Year / Type / Quality */}
-                        {(score || metaParts.length > 0) && (
-                          <div className="flex flex-wrap items-center gap-2.5 mb-3 text-[13px] font-medium text-white/85">
-                            {score && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/30 text-amber-200 text-[12px] font-semibold">
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                </svg>
-                                <span>{score}</span>
-                              </span>
-                            )}
-                            {metaParts.map((part, i) => (
-                              <span key={`${part}-${i}`} className="inline-flex items-center gap-2.5">
-                                {i > 0 && <span className="opacity-45">·</span>}
-                                <span className="truncate max-w-[200px]">{part}</span>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        <h1 className="text-[36px] sm:text-[46px] lg:text-[52px] font-bold tracking-tight text-white leading-[1.08] mb-3.5 line-clamp-2 drop-shadow-[0_4px_24px_rgba(0,0,0,0.45)]">
-                          {item.vod_name}
-                        </h1>
-
-                        {synopsis && (
-                          <p className="text-[14px] leading-[1.6] text-white/78 line-clamp-2 mb-6 max-w-[500px]">
-                            {synopsis}
-                          </p>
-                        )}
-
-                        <div className={`flex items-center gap-3 ${synopsis ? '' : 'mt-6'}`}>
-                          <button
-                            type="button"
-                            onClick={() => void launchPlay(item.siteKey, item.vod_id, { historyItem: latestHistory, detail })}
-                            className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[14.5px] font-semibold shadow-[0_8px_24px_rgba(59,130,246,0.38)] transition-all active:scale-[0.98] cursor-pointer"
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M6 4l15 8-15 8V4z" />
-                            </svg>
-                            <span>{playLabel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openVodDetail(item)}
-                            className="inline-flex items-center gap-1.5 px-6 py-3 rounded-full bg-white/14 hover:bg-white/22 text-white text-[14.5px] font-medium backdrop-blur-xl border border-white/18 transition-all active:scale-[0.98] cursor-pointer"
-                          >
-                            <span>详情</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </>
-          ) : (
-            <div
-              className="relative w-full h-full flex flex-col items-center justify-center text-center px-6 pt-12"
-              style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E293B 58%, #0B0D12 100%)' }}
-            >
-              <div className="home-hero-empty-fade" aria-hidden="true" />
-              <div className="relative z-10 flex flex-col items-center">
-                <h2 className="text-[24px] font-semibold text-white mb-2">
-                  {activeSite ? (loadingHome ? `正在加载「${activeSite.name}」...` : '暂无推荐影片') : '未选择首页来源'}
-                </h2>
-                <p className="text-[14px] text-slate-300/80 mb-6">
-                  {activeSite ? '可尝试切换其他首页来源或直接搜索影片' : '请选择一个已启用站点作为首页片库'}
-                </p>
-                {!activeSite && (
-                  <div className="flex flex-wrap items-center justify-center gap-3 relative" ref={siteMenuRef}>
-                    {enabledSites.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSiteMenuOpen((v) => !v)}
-                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[13.5px] font-medium transition-all active:scale-[0.98] cursor-pointer"
-                        style={{ boxShadow: '0 6px 18px rgba(59, 130, 246, 0.28)' }}
-                      >
-                        选择首页来源
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigate('/sources')}
-                      className="px-5 py-2.5 rounded-full bg-white/14 hover:bg-white/22 text-white text-[13.5px] font-medium backdrop-blur-xl border border-white/18 transition-all cursor-pointer"
-                    >
-                      管理影视源
-                    </button>
-
-                    {siteMenuOpen && enabledSites.length > 0 && (
-                      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2.5 w-64 max-h-60 overflow-y-auto rounded-2xl surface-glass-strong p-2.5 z-40 text-left">
-                        <div className="space-y-0.5">
-                          {enabledSites.map((s) => (
-                            <button
-                              key={s.key}
-                              type="button"
-                              onClick={() => void selectHomeSite(s.key)}
-                              className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-[var(--chip-hover)] cursor-pointer transition-colors"
-                              style={{ color: 'var(--text-primary)' }}
-                            >
-                              <span className="truncate">{s.name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Subtle Bottom-Center Carousel Dots */}
-          {heroItems.length > 1 && (
-            <div className="absolute left-1/2 -translate-x-1/2 bottom-5 flex items-center gap-2 z-20">
-              {heroItems.map((item, i) => (
-                <button
-                  key={`dot-${item.siteKey}-${item.vod_id}`}
-                  type="button"
-                  aria-label={`切换到第 ${i + 1} 部推荐：${item.vod_name}`}
-                  onClick={() => setHeroIdx(i)}
-                  className={`h-[5px] rounded-full transition-all duration-300 cursor-pointer ${
-                    i === safeHeroIdx
-                      ? 'w-7 bg-white/90'
-                      : 'w-[5px] bg-white/35 hover:bg-white/60'
-                  }`}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Bottom-Right Home Site Switcher (hidden when no site selected to avoid duplicating empty-state button) */}
-          {activeSite && (
-            <div className="absolute right-6 lg:right-9 bottom-5 z-20" ref={siteMenuRef}>
-              <button
-                type="button"
-                onClick={() => setSiteMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-white/90 hover:text-white bg-black/38 hover:bg-black/56 backdrop-blur-xl border border-white/14 transition-all cursor-pointer"
-              >
-                <span>来源：{activeSite.name}</span>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              </button>
-
-              {siteMenuOpen && (
-                <div className="absolute right-0 bottom-10 w-64 max-h-72 overflow-y-auto rounded-2xl surface-glass-strong p-2.5 z-40">
-                  <div className="flex items-center justify-between px-2 py-1 mb-1">
-                    <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      切换首页来源
-                    </span>
-                    <span className="text-[11px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
-                      Esc
-                    </span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {enabledSites.map((s) => {
-                      const selected = s.key === activeSiteKey;
-                      return (
-                        <button
-                          key={s.key}
-                          type="button"
-                          onClick={() => void selectHomeSite(s.key)}
-                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[13px] hover:bg-[var(--chip-hover)] cursor-pointer transition-colors"
-                          style={{
-                            color: selected ? 'var(--accent-text)' : 'var(--text-primary)',
-                            background: selected ? 'var(--accent-soft)' : 'transparent',
-                          }}
-                        >
-                          <span className="truncate">{s.name}</span>
-                          {selected && (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                        </button>
-                      );
-                    })}
-                    {enabledSites.length === 0 && (
-                      <div className="px-2.5 py-4 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                        暂无可用站点，请前往「影视源」启用
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
+      <HomeHero
+        heroItems={heroItems}
+        safeHeroIdx={safeHeroIdx}
+        setHeroIdx={setHeroIdx}
+        setHeroPaused={setHeroPaused}
+        heroDetails={heroDetails}
+        heroMedia={heroMedia}
+        heroBackdrops={heroBackdrops}
+        heroBackdropsReady={heroBackdropsReady}
+        setHeroBackdrops={setHeroBackdrops}
+        setHeroBackdropsReady={setHeroBackdropsReady}
+        handleHeroImageLoad={handleHeroImageLoad}
+        handleHeroImageError={handleHeroImageError}
+        makeVodKey={makeVodKey}
+        sanitizeSynopsis={sanitizeSynopsis}
+        findLatestHistory={findLatestHistory}
+        launchPlay={launchPlay}
+        openVodDetail={openVodDetail}
+        activeSite={activeSite}
+        activeSiteKey={activeSiteKey}
+        enabledSites={enabledSites}
+        loadingHome={loadingHome}
+        siteMenuOpen={siteMenuOpen}
+        setSiteMenuOpen={setSiteMenuOpen}
+        siteMenuRef={siteMenuRef}
+        selectHomeSite={selectHomeSite}
+        onManageSources={() => navigate('/sources')}
+      />
 
       {/* Continue Watching */}
       {continueList.length > 0 && (
@@ -1106,18 +824,23 @@ export function HomePage() {
           {loadingHome || (loadingBrowse && displayVods.length === 0) ? (
             <div className="poster-grid-6">
               {Array.from({ length: 12 }).map((_, i) => (
-                <div key={i} className="home-poster-frame animate-pulse" />
+                <div key={i} className="poster-frame animate-pulse" />
               ))}
             </div>
           ) : displayVods.length > 0 ? (
             <>
               <div className="poster-grid-6">
                 {displayVods.map((vod) => (
-                  <HomePosterCard
+                  <VodCard
                     key={makeVodKey(vod.siteKey, vod.vod_id)}
-                    vod={vod}
+                    pic={vod.vod_pic}
+                    title={vod.vod_name}
+                    remarks={vod.vod_remarks}
+                    score={vod.vod_score}
+                    subtitle={[vod.vod_year, vod.type_name].filter(Boolean).join(' · ')}
+                    detailLabel="详情"
                     onPlay={() => void launchPlay(vod.siteKey, vod.vod_id)}
-                    onDetail={() => openVodDetail(vod)}
+                    onClick={() => openVodDetail(vod)}
                   />
                 ))}
               </div>
@@ -1135,94 +858,23 @@ export function HomePage() {
               )}
             </>
           ) : (
-            <div className="py-16 text-center text-[14px]" style={{ color: 'var(--text-secondary)' }}>
-              当前分类暂无内容
-            </div>
+            <EmptyState
+              compact
+              icon={
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <line x1="8" y1="20" x2="16" y2="20" />
+                  <path d="M7 9h10M7 13h6" />
+                </svg>
+              }
+              title="当前分类暂无内容"
+              description="可切换其他分类标签或首页来源"
+            />
           )}
         </section>
       )}
 
       <ScrollDock subtle />
     </main>
-  );
-}
-
-interface HomePosterCardProps {
-  vod: Vod;
-  onPlay: () => void;
-  onDetail: () => void;
-}
-
-function HomePosterCard({ vod, onPlay, onDetail }: HomePosterCardProps) {
-  const hasScore = vod.vod_score && vod.vod_score !== '0' && vod.vod_score !== '0.0';
-  const subtitle = [vod.vod_year, vod.type_name].filter(Boolean).join(' · ');
-
-  return (
-    <article className="home-poster-card">
-      <div
-        role="button"
-        tabIndex={0}
-        className="home-poster-frame focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        onClick={onDetail}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onDetail();
-          }
-        }}
-      >
-        <PosterImage src={vod.vod_pic} alt={vod.vod_name} className="home-poster-art" />
-
-        {vod.vod_remarks && (
-          <div className="absolute top-2.5 right-2.5 max-w-[78%] truncate px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white/95 bg-black/55 backdrop-blur-md border border-white/12 pointer-events-none">
-            {vod.vod_remarks}
-          </div>
-        )}
-
-        {hasScore && (
-          <div className="absolute top-2.5 left-2.5 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold text-amber-200 bg-black/58 backdrop-blur-md pointer-events-none">
-            {vod.vod_score}
-          </div>
-        )}
-
-        {/* Hover Actions: Play & Detail */}
-        <div className="home-poster-actions">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlay();
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-full bg-white text-[#0B0D12] hover:bg-white/90 text-[12px] font-semibold transition-colors cursor-pointer"
-          >
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M6 4l15 8-15 8V4z" />
-            </svg>
-            <span>播放</span>
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDetail();
-            }}
-            className="flex-1 inline-flex items-center justify-center h-8 rounded-full bg-white/16 hover:bg-white/26 text-white text-[12px] font-medium backdrop-blur-md border border-white/18 transition-colors cursor-pointer"
-          >
-            详情
-          </button>
-        </div>
-      </div>
-
-      <h3
-        className="mt-2.5 text-[13.5px] font-medium truncate px-0.5 cursor-pointer"
-        style={{ color: 'var(--text-primary)' }}
-        onClick={onDetail}
-      >
-        {vod.vod_name}
-      </h3>
-      <div className="mt-0.5 text-[12px] truncate px-0.5 min-h-[18px]" style={{ color: 'var(--text-muted)' }}>
-        {subtitle || '\u00A0'}
-      </div>
-    </article>
   );
 }
