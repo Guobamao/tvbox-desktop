@@ -72,16 +72,16 @@
 | 强化 / 悬停边框 | `rgba(255, 255, 255, 0.16)` | `rgba(15, 23, 42, 0.16)` | `--border-strong` |
 | 列表分割线 | `rgba(255, 255, 255, 0.06)` | `rgba(15, 23, 42, 0.06)` | `--divider` |
 
-### 3.4 语义状态色（当前未 Token 化，需保持审慎一致）
+### 3.4 语义状态色（双态 Token 化）
 
-> **现状提示**：`web/src/styles/theme.css` 尚未定义 `--success` / `--warn` / `--danger` 变量，当前页面中直接使用内联色值或 Tailwind 色阶（详见 `docs/design-audit.md` #1）。新开发需记录现状并在未来统一 Token 化：
+> **当前状态**：`web/src/styles/theme.css` 已在 `[data-theme="dark"]` 与 `[data-theme="light"]` 下定义 `--success*`、`--warn*`、`--danger*` 双态语义变量（浅色文字对比度均 ≥ 5.0:1），并已在 `Toast`、`SourcesPage`、`NetdiskPage`、`SettingsPage`、`DetailPage`、`SearchPage`、`DanmakuMatchModal`、`PlayerDrawer` 等处落地：
 
-| 语义 | 当前实际使用色值 | 常见场景 | 代码来源 |
+| 语义 | Token 名称 | 常见场景 | 代码来源 |
 | --- | --- | --- | --- |
-| 成功 / 在线 / 连通 | 徽章底 `rgba(16, 185, 129, 0.14)`、文字 `#34D399`、圆点 `#10B981`；线路可用点 `#22C55E` | 订阅已连接、网盘已登录、站点测速成功、已探测外部播放器、详情线路可用点 | `SourcesPage.tsx`、`NetdiskPage.tsx`、`SettingsPage.tsx`、`DetailPage.tsx` |
-| 警告 / 评分 / 过期 | 徽章底 `rgba(245, 158, 11, 0.14)`、文字 `#FBBF24` / `#F59E0B` / `text-amber-400`；评分星标 `text-amber-200/300/400` | 网盘过期、网盘登录提示条、站点暂不支持、影片评分 | `NetdiskPage.tsx`、`DetailPage.tsx`、`HomePage.tsx`、`VodCard.tsx` |
-| 危险 / 错误 / 删除 | 实心按钮 `#EF4444`（hover `#DC2626`）；幽灵危险态底 `rgba(239, 68, 68, 0.14)`、文字 `#F87171` / `text-red-400`；卡片删除按钮 `hover:bg-red-500/85` | 确认删除按钮、同步失败、播放错误、停止搜索、卡片移除按钮 | `theme.css`、`SourcesPage.tsx`、`SearchPage.tsx`、`PlayerPage.tsx`、`LibraryPage.tsx` |
-| 离线 / 待同步 | 徽章底 `var(--chip-bg)`、文字 `var(--text-secondary)`、圆点 `bg-slate-400` | 网盘未登录、订阅待同步 | `NetdiskPage.tsx`、`SourcesPage.tsx` |
+| 成功 / 在线 / 连通 | `--success` / `--success-text` / `--success-soft` | 订阅已连接、网盘已登录、站点测速成功、已探测外部播放器、详情/播放器线路可用点 | `theme.css`、`SourcesPage.tsx`、`NetdiskPage.tsx`、`SettingsPage.tsx`、`DetailPage.tsx`、`PlayerDrawer.tsx` |
+| 警告 / 评分 / 过期 | `--warn` / `--warn-text` / `--warn-soft` | 网盘过期、网盘登录提示条、站点暂不支持 | `theme.css`、`NetdiskPage.tsx`、`DetailPage.tsx` |
+| 危险 / 错误 / 删除 | `--danger` / `--danger-text` / `--danger-soft` | 确认删除按钮、同步失败、播放错误、停止搜索、卡片移除按钮 | `theme.css`、`SourcesPage.tsx`、`SearchPage.tsx`、`DanmakuMatchModal.tsx` |
+| 离线 / 待同步 | `--chip-bg` / `--text-secondary` + `bg-slate-400` | 网盘未登录、订阅待同步 | `NetdiskPage.tsx`、`SourcesPage.tsx` |
 
 ### 3.5 网盘品牌识别色（页面专属语义色）
 
@@ -231,20 +231,19 @@
   4. 播放态（`.player-top`）：半透毛玻璃、隐藏中间导航、左区显示当前片名与线路胶囊。
 - **交互**：左键拖拽标题栏空白触发 `api.window.startDragging()`；全局快捷键 `Ctrl+K` 跳转搜索、`Alt+←` 在非根路径返回上一页。
 
-### 8.2 影视海报卡片 `VodCard`（及首页变体 `HomePosterCard`）
-- **路径**：`web/src/components/VodCard.tsx`；变体位于 `web/src/pages/HomePage.tsx:1129-1201`、`web/src/pages/LibraryPage.tsx:271-334`
-- **用途**：在搜索结果、首页推荐、分类浏览、我的收藏中展示 2:3 竖版影视条目。
+### 8.2 影视海报卡片 `VodCard`（全站统一）
+- **路径**：`web/src/components/VodCard.tsx`（样式：`theme.css` 中 `.poster-card` / `.poster-frame` / `.poster-art` / `.poster-actions`）
+- **用途**：在搜索结果、首页推荐、分类浏览、我的收藏中统一展示 2:3 竖版影视条目。
 - **结构与尺寸**：
-  - 上方 2:3 封面框（`aspect-ratio: 2 / 3`，`VodCard` 圆角 `16px`，`HomePosterCard`/收藏卡圆角 `14px`），内含 `PosterImage`、右上角备注微标签（`bg-black/55–58 backdrop-blur-md text-[10.5px]`）及评分角标。
-  - 下方片名（`13.5px font-medium truncate`）+ 副行（搜索页显示站点标签 + 年份；首页显示「年份 · 类型」；收藏页显示「站点 + 相对时间」）。
-- **交互差异**：
-  - `VodCard`（搜索页）：整卡点击进详情，悬停仅封面图缩放 `scale(1.045)` + 阴影加深。
-  - `HomePosterCard`（首页）：悬停/聚焦时封面底部滑入渐变操作条（白色实心「播放」+ 毛玻璃「详情」双胶囊按钮），支持键盘 `Enter`/`Space`。
-  - 收藏卡片（收藏页）：右上角常驻 `28×28` 圆形取消收藏按钮（悬停变红），底部滑入单个「查看详情」按钮。
+  - 上方 2:3 封面框（`aspect-ratio: 2 / 3`，统一圆角 `var(--radius-lg)` / `16px`），内含 `PosterImage`、右上角备注微标签（启用 `onRemove` 时自动移至左上角避让）、左上角评分角标（`text-amber-200`）。
+  - 下方片名（`13.5px font-medium truncate`）+ 可选 `subtitle` 或自定义 `meta` 行。
+- **交互与可访问性**：
+  - 统一支持 `role="button"`、`tabIndex={0}`、`Enter`/`Space` 触发及 `focus-visible` 焦点环。
+  - 通过可选 `onPlay` / `detailLabel` 启用底部滑入悬停操作条（首页：播放+详情；收藏：查看详情）；通过可选 `onRemove` / `removeTitle` / `removeLabel` 启用右上角移除按钮。
 
-### 8.3 横向续播卡片 `ContinueWatchingCard`
-- **路径**：页面内联实现于 `web/src/pages/HomePage.tsx:1032-1127` 与 `web/src/pages/LibraryPage.tsx:373-501`（样式：`theme.css:571-604`）
-- **用途**：展示「继续观看 / 最近观看」历史条目，强调续播进度与一键续看。
+### 8.3 横向续播卡片 `ContinueCard`
+- **路径**：`web/src/components/ContinueCard.tsx`（完播判定与文案清洗函数位于 `web/src/utils/media.ts`；样式：`theme.css` 中 `.continue-card`）
+- **用途**：在首页「继续观看」与历史页「最近观看」中统一展示历史条目，强调续播进度与一键续看。
 - **结构与尺寸**：`aspect-video`（16:9）、圆角 `14px`、封面焦点 `object-[center_24%]`、底部强暗色渐变遮罩（`from-black/88 via-black/32 to-black/10`）、顶部状态胶囊（`已看完` / `上集已看完` / `N 个来源`）、居中悬停白底播放胶囊（`继续播放` / `播放下一集` / `重新观看`）、左下两行白字（`14.5px` 片名 + `12px` 集数/剩余分钟/时间）、底部贴边 `3px` 进度条（观看中 `--accent`，已看完 `rgba(255,255,255,0.45)`）。
 - **状态变化**：悬停整体上浮 `translateY(-4px)`、背景图 `scale(1.035)`、居中播放胶囊淡入上移。
 
@@ -298,7 +297,7 @@
 ## 9. 影视业务专属设计规范
 
 ### 9.1 海报与剧照比例体系
-- **竖版海报（2:3）**：`aspect-ratio: 2 / 3`，用于全站海报墙（`.poster-frame` / `.home-poster-frame`）、详情页主海报（`220×330px`）以及 Hero 竖版回退舞台的悬浮前景海报。
+- **竖版海报（2:3）**：`aspect-ratio: 2 / 3`，用于全站海报墙（`.poster-frame`）、详情页主海报（`220×330px`）以及 Hero 竖版回退舞台的悬浮前景海报。
 - **横版剧照 / 续播卡（16:9）**：`aspect-video`，用于首页「继续观看」与历史页「最近观看」，统一设置 `object-position: center 24%` 以优先保留人物面部构图。
 - **Hero 智能横竖图适配**（`HomePage.tsx:557-565`）：图片加载后检测自然宽高比与分辨率——当 `naturalWidth >= 600 && ratio > 1.15` 时走「横版高清全出血 + 14 秒微距漂移」；否则自动降级为「氛围模糊底图 + 右侧悬浮 2:3 独立海报卡（带多层影院投影与暗角）」，彻底杜绝竖图硬拉变形。
 
