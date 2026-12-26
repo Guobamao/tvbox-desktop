@@ -465,8 +465,9 @@ fn player_open(
     state: State<'_, AppState>,
     url: String,
     title: Option<String>,
+    player_path: Option<String>,
 ) -> Result<String, String> {
-    player::open_in_player(&state.store, &url, title.as_deref())
+    player::open_in_player(&state.store, &url, title.as_deref(), player_path.as_deref())
 }
 
 /// 跨源搜索弹幕剧目列表

@@ -337,7 +337,7 @@ export function DetailPage() {
     }
   };
 
-  const handleExternalPlay = async () => {
+  const handleExternalPlay = async (playerPath?: string) => {
     if (!detail || !primaryPlayTarget || extBusy) return;
     setExtMenuOpen(false);
     setExtBusy(true);
@@ -355,6 +355,7 @@ export function DetailPage() {
       const msg = await api.playerOpen(
         parsed.url,
         `${detail.vod_name} - ${primaryPlayTarget.ep.name}`,
+        playerPath,
       );
       showToast(msg || '已拉起外部播放器');
     } catch (err) {
@@ -624,7 +625,7 @@ export function DetailPage() {
                         <button
                           key={p.path || p.name}
                           type="button"
-                          onClick={() => void handleExternalPlay()}
+                          onClick={() => void handleExternalPlay(p.path)}
                           className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] hover:bg-[var(--win-btn-hover)] cursor-pointer"
                         >
                           <span className="truncate">{p.name}</span>

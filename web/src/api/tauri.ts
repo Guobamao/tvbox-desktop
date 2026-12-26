@@ -121,7 +121,8 @@ export const api = {
 
   // External Player
   playerDetect: () => invoke<PlayerInfo[]>('player_detect'),
-  playerOpen: (url: string, title?: string) => invoke<string>('player_open', { url, title }),
+  playerOpen: (url: string, title?: string, playerPath?: string) =>
+    invoke<string>('player_open', { url, title, playerPath }),
 
   // Danmaku
   danmakuSearch: (keyword: string) => invoke<DanmakuAnimeOption[]>('danmaku_search', { keyword }),

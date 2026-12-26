@@ -128,22 +128,49 @@ pub fn is_supported_play_url(url: &str) -> bool {
     ALLOWED_SCHEMES.iter().any(|scheme| lower.starts_with(scheme))
 }
 
-/// 使用用户配置或自动探测到的首个外部播放器拉起播放地址
-pub fn open_in_player(store: &Store, url: &str, title: Option<&str>) -> Result<String, String> {
-    if !is_supported_play_url(url) {
-        return Err("播放地址不是受支持的协议".to_string());
+/// 校验并返回要启动的播放器路径：前端指定时仅允许匹配已配置命令或本机探测结果
+fn resolve_player_exe(
+    store: &Store,
+    requested: Option<&str>,
+    manual: &str,
+) -> Result<String, String> {
+    if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        if !manual.is_empty() && manual.eq_ignore_ascii_case(req) {
+            return Ok(manual.to_string());
+        }
+        if let Some(hit) = detect_players(store)
+            .into_iter()
+            .find(|p| p.path.eq_ignore_ascii_case(req))
+        {
+            return Ok(hit.path);
+        }
+        return Err("指定的播放器不在可信列表中".to_string());
     }
-    let settings = get_settings(store);
-    let manual = settings.external_player.command.trim().to_string();
-    let exe = if !manual.is_empty() {
-        manual
+
+    if !manual.is_empty() {
+        Ok(manual.to_string())
     } else {
         detect_players(store)
             .into_iter()
             .next()
             .map(|p| p.path)
-            .ok_or_else(|| "未检测到可用的本机播放器，请在设置中手动指定".to_string())?
-    };
+            .ok_or_else(|| "未检测到可用的本机播放器，请在设置中手动指定".to_string())
+    }
+}
+
+/// 使用用户指定、配置或自动探测到的首个外部播放器拉起播放地址
+pub fn open_in_player(
+    store: &Store,
+    url: &str,
+    title: Option<&str>,
+    player_path: Option<&str>,
+) -> Result<String, String> {
+    if !is_supported_play_url(url) {
+        return Err("播放地址不是受支持的协议".to_string());
+    }
+    let settings = get_settings(store);
+    let manual = settings.external_player.command.trim().to_string();
+    let exe = resolve_player_exe(store, player_path, &manual)?;
 
     let mut args = Vec::new();
     let templates = if settings.external_player.args.is_empty() {
@@ -175,5 +202,22 @@ mod tests {
         assert!(is_supported_play_url("rtmp://live.example/app/s"));
         assert!(!is_supported_play_url("javascript:alert(1)"));
         assert!(!is_supported_play_url("cmd://whoami"));
+    }
+
+    #[test]
+    fn rejects_untrusted_requested_player_path() {
+        let temp = std::env::temp_dir().join(format!(
+            "tvbox-player-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = Store::new(temp.clone());
+        let res = resolve_player_exe(&store, Some(r"C:\Windows\System32\cmd.exe"), "");
+        assert!(res.is_err());
+        let ok = resolve_player_exe(&store, Some(r"C:\Tools\mpv.exe"), r"C:\Tools\mpv.exe");
+        assert_eq!(ok.unwrap(), r"C:\Tools\mpv.exe");
+        let _ = std::fs::remove_dir_all(temp);
     }
 }
