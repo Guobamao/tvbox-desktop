@@ -872,6 +872,8 @@ export function PlayerPage({
     };
 
     const isHls = /\.m3u8(\?|$)|\/hls\//i.test(streamUrl);
+    const isProxyStream =
+      /^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.test(streamUrl);
     const art = new Artplayer({
       container: containerRef.current,
       url: streamUrl,
@@ -891,6 +893,8 @@ export function PlayerPage({
       mutex: true,
       theme: 'var(--accent)',
       lang: 'zh-cn',
+      // Required so Web Audio createMediaElementSource isn't silenced on cross-origin 127.0.0.1 proxy streams
+      moreVideoAttr: isProxyStream ? { crossOrigin: 'anonymous' } : {},
       customType: {
         m3u8(video: HTMLMediaElement, url: string) {
           if (Hls.isSupported()) {
@@ -1071,9 +1075,7 @@ export function PlayerPage({
     });
 
     // Loudness-adaptive Web Audio boost chain for CORS-safe streams (local proxy / MSE HLS)
-    const canBoostAudio =
-      Boolean(/^(http:\/\/127\.0\.0\.1:\d+)\/stream\/([a-f0-9]{16,64})(?:\/|$)/i.test(streamUrl) || isHls) &&
-      typeof AudioContext !== 'undefined';
+    const canBoostAudio = (isProxyStream || isHls) && typeof AudioContext !== 'undefined';
 
     if (canBoostAudio && art.video) {
       let audioCtx: AudioContext | null = null;
